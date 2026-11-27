@@ -115,6 +115,35 @@ def evaluate_validation(model, events, step, materialize, forward_view, *, relea
     return dict(step=step, fused_nll=numerator/denominator, rows=rows)
 
 
+def validate_adam(optimizer, saved, cursor):
+    """Validate the positional Adam mapping before PyTorch can silently remap it."""
+    current = optimizer.state_dict()["param_groups"]
+    groups = saved["param_groups"]
+    if ([group["params"] for group in groups] != [group["params"] for group in current]
+            or any(saved_group != current_group
+                   for saved_group, current_group in zip(groups, current, strict=True))):
+        raise ValueError("Native Adam parameter order or configuration differs")
+    parameters = {
+        index: parameter
+        for group, bound in zip(groups, optimizer.param_groups, strict=True)
+        for index, parameter in zip(group["params"], bound["params"], strict=True)
+    }
+    slots = saved["state"]
+    if bool(slots) != (cursor > 0) or not slots.keys() <= parameters.keys():
+        raise ValueError("Native Adam cursor or parameter identity differs")
+    for index, slot in slots.items():
+        step = slot.get("step")
+        if not torch.is_tensor(step) or step.ndim != 0 or step.item() != cursor:
+            raise ValueError("Native Adam cursor differs")
+        parameter = parameters[index]
+        if set(slot) != {"step", "exp_avg", "exp_avg_sq"} or any(
+                not torch.is_tensor(moment) or moment.shape != parameter.shape
+                or moment.dtype != parameter.dtype or moment.layout != torch.strided
+                or not torch.isfinite(moment).all().item()
+                for name, moment in slot.items() if name != "step"):
+            raise ValueError("Native Adam moment layout differs")
+
+
 class Run:
     def __init__(self, registered, producer, *, execution=None, released=None):
         numeric = None if execution is None else execution.numeric
@@ -330,9 +359,7 @@ class Run:
         selected = min(packet["validation"],key=lambda x:x["fused_nll"])
         if any(packet["selected"][key]!=selected[key] for key in ("step","fused_nll")):
             raise ValueError("Native checkpoint selection differs")
-        adam = packet["optimizer"]["state"]
-        if bool(adam) != (cursor > 0) or any(int(s["step"]) != cursor for s in adam.values()):
-            raise ValueError("Native Adam cursor differs")
+        validate_adam(self.optimizer, packet["optimizer"], cursor)
         self.model.load_state_dict(packet["model"],strict=True)
         if self._contract.get("frozen_stage_protocol") and cursor in self._contract["events"]:
             if packet["validation"][-1]["state_sha256"] != state_hash(self.model):

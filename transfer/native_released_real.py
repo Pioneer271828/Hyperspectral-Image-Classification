@@ -163,6 +163,32 @@ class ReleasedBankValidation:
     def stage_evidence(self, actual):
         return {"historical_observation": self._historical_observation(actual.receipt)}
 
+    def validate_history(self, spec, packet):
+        for validation in packet["validation"]:
+            rows = validation["rows"]
+            if len(rows) != len(spec["validation"]) or any(
+                    any(row[key] != value for key, value in event.items())
+                    for row, event in zip(rows, spec["validation"], strict=True)):
+                raise ValueError("Real sparse checkpoint validation roster changed")
+            count = sum(row["scores"]["fused"]["count"] for row in rows)
+            if (count <= 0 or validation["fused_nll"] !=
+                    sum(row["scores"]["fused"]["nll_sum"] for row in rows) / count):
+                raise ValueError("Real sparse checkpoint validation denominator or loss changed")
+        for role, records in (("devtrain", packet["history"]),
+                              ("devval", [row for event in packet["validation"] for row in event["rows"]])):
+            for row in records:
+                reference = self._views[role, row["tile"], row["band"], row["factor"]]
+                historical = reference["released"]
+                if (row["released"] != historical or row["area"] != historical["unknown_pixels"] + historical["points"]
+                        or row.get("historical_observation") != reference["observation"] or row["graph"]["q_shape"][0]
+                        != int(np.prod(reference["grid"]))
+                        or (role == "devtrain" and row["supervised_area"] != historical["points"])):
+                    raise ValueError("Real sparse checkpoint exposure changed")
+                if role == "devval" and any(score["count"] != historical["points"]
+                        or (not score["count"] and score["nll_sum"] != 0) for score in row["scores"].values()):
+                    raise ValueError("Real sparse checkpoint released score count changed")
+
+
 
 class RealReleasedRun(ReleasedBankValidation):
     """Construct only after a separate approval pins one preflight case and destination."""
@@ -242,31 +268,6 @@ class RealReleasedRun(ReleasedBankValidation):
                 "bank": self._bank.pin, "point_set": self._point_set, "preflight": self._preflight,
                 "release": self._release, "route": self.route, "destination": str(self._destination), "source_state": state_hash(model),
                 **extra}
-
-    def validate_history(self, spec, packet):
-        for validation in packet["validation"]:
-            rows = validation["rows"]
-            if len(rows) != len(spec["validation"]) or any(
-                    any(row[key] != value for key, value in event.items())
-                    for row, event in zip(rows, spec["validation"], strict=True)):
-                raise ValueError("Real sparse checkpoint validation roster changed")
-            count = sum(row["scores"]["fused"]["count"] for row in rows)
-            if (count <= 0 or validation["fused_nll"] !=
-                    sum(row["scores"]["fused"]["nll_sum"] for row in rows) / count):
-                raise ValueError("Real sparse checkpoint validation denominator or loss changed")
-        for role, records in (("devtrain", packet["history"]),
-                              ("devval", [row for event in packet["validation"] for row in event["rows"]])):
-            for row in records:
-                reference = self._views[role, row["tile"], row["band"], row["factor"]]
-                historical = reference["released"]
-                if (row["released"] != historical or row["area"] != historical["unknown_pixels"] + historical["points"]
-                        or row.get("historical_observation") != reference["observation"] or row["graph"]["q_shape"][0]
-                        != int(np.prod(reference["grid"]))
-                        or (role == "devtrain" and row["supervised_area"] != historical["points"])):
-                    raise ValueError("Real sparse checkpoint exposure changed")
-                if role == "devval" and any(score["count"] != historical["points"]
-                        or (not score["count"] and score["nll_sum"] != 0) for score in row["scores"].values()):
-                    raise ValueError("Real sparse checkpoint released score count changed")
 
     def check_destination(self, path):
         path = Path(path)

@@ -8,6 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import torch
+from copy import deepcopy
 
 from model.research_config import digest
 from research_runtime import code_snapshot
@@ -36,22 +37,26 @@ class ProductionTests(TestCase):
         root.mkdir()
         torch.set_num_threads(1)
         code = code_snapshot()
-        pins, intake = fixture(root, code)
         result = []
-        for scene, pin in pins.items():
-            case = read(pin, root)["draft"]["cases"][4]
+        for scene, design in (("xuzhou", None), ("paviaU", real.PAVIA_DESIGN)):
+            lane = root / scene
+            lane.mkdir()
+            pins, intake = fixture(lane, code, design=design)
+            pin = pins[scene]
+            case = next(row for row in read(pin, lane)["draft"]["cases"]
+                        if (row["model_seed"], row["factor"], row["arm"]) == (64, 4, "joint"))
             states = {}
             for route, phases in (("full", ("full", "completed")), ("split", ("prefix", "resume", "completed"))):
-                out = root / f"{scene}-{route}"
-                release = release_for(root, pin, case, out, code, route, gpu)
+                out = lane / route
+                release = release_for(lane, pin, case, out, code, route, gpu)
                 for phase in phases:
-                    cli.main(["--mode", "real-stage", "--runs", str(root), "--out", str(out),
+                    cli.main(["--mode", "real-stage", "--runs", str(lane), "--out", str(out),
                         "--expected-commit", code["commit"], "--preflight", pin["path"], pin["sha256"],
                         "--release", release["path"], release["sha256"], "--case", case["id"],
                         "--phase", phase, "--gpu", gpu], intake=intake)
-                receipt = read(dev._pin(out / "completed.json"), root)
+                receipt = read(dev._pin(out / "completed.json"), lane)
                 self.assertEqual(receipt["updates"], 0)
-                states[route] = packet(receipt["checkpoint"], root)
+                states[route] = packet(receipt["checkpoint"], lane)
             a, b = states.values()
             self.assertTrue(all(_exact(a[key], b[key]) for key in a if key != "registration"))
             result.append({"case": case["id"], "optimizer_updates": 2*case["planned_updates"],
@@ -59,6 +64,22 @@ class ProductionTests(TestCase):
         dev._json_new(root / "gpu-qualification.json", {"cases": result, "physical_uuid": gpu,
                       "status": "passed", "producer": code["commit"], "synthetic": True,
                       "raw_gt_loaded": False, "query_accessed": False})
+
+    def test_restore_rejects_adam_parameter_order_and_moment_shape(self):
+        model = torch.nn.Sequential(torch.nn.Linear(2, 3), torch.nn.Linear(3, 1))
+        optimizer = torch.optim.Adam(model.parameters(), lr=0.0001)
+        model(torch.ones(1, 2)).sum().backward()
+        optimizer.step()
+        saved = optimizer.state_dict()
+        cli.training.validate_adam(optimizer, saved, 1)
+        mismapped = deepcopy(saved)
+        mismapped["param_groups"][0]["params"].reverse()
+        with self.assertRaisesRegex(ValueError, "parameter order"):
+            cli.training.validate_adam(optimizer, mismapped, 1)
+        mismapped = deepcopy(saved)
+        mismapped["state"][0]["exp_avg"] = saved["state"][1]["exp_avg"]
+        with self.assertRaisesRegex(ValueError, "moment layout"):
+            cli.training.validate_adam(optimizer, mismapped, 1)
 
     def test_authorized_cli_runs_both_routes_and_retains_terminal_intent(self):
         torch.set_num_threads(1)
