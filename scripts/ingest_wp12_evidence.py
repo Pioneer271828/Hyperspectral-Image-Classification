@@ -53,6 +53,8 @@ def main(argv=None):
         return classification_cost_review(argv)
     if "--wp07-quality-cost-review" in argv:
         return wp07_quality_cost_review(argv)
+    if "--wp07-native-cost-review" in argv:
+        return wp07_native_cost_review(argv)
     if "--wp10-deployment-review" in argv:
         from evaluation.wp12_wp10_deployment import main as wp10_deployment
 
@@ -382,6 +384,33 @@ def wp07_quality_cost_review(argv):
     if out.exists() or out == root or root in out.parents or out in root.parents:
         raise ValueError("Fresh evidence directory separate from the inputs required")
     result = publish(root, root / "source-manifest.json", args.manifest_sha256, out, producer=code["commit"])
+    print(json.dumps(result, sort_keys=True, allow_nan=False))
+    return result
+
+
+def wp07_native_cost_review(argv):
+    from evaluation.wp12_wp07_native_cost import publish
+
+    parser = argparse.ArgumentParser(description="Join frozen WP07 native timing to the original accuracy receipt")
+    parser.add_argument("--wp07-native-cost-review", action="store_true", required=True)
+    parser.add_argument("--inputs", type=Path, required=True)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--capture", type=Path, required=True)
+    parser.add_argument("--plan-sha256", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--expected-commit", required=True)
+    args = parser.parse_args(argv)
+    code = code_snapshot()
+    require_frozen_code(code)
+    if code["commit"] != args.expected_commit:
+        raise ValueError("Unexpected WP12 evidence consumer commit")
+    root = args.inputs.resolve(strict=True)
+    capture = args.capture.resolve(strict=True)
+    out = external_directory(args.out)
+    if out.exists() or any(out == source or source in out.parents or out in source.parents
+                           for source in (root, capture)):
+        raise ValueError("Fresh evidence directory separate from the inputs required")
+    result = publish(root, args.manifest_sha256, capture, args.plan_sha256, out, code["commit"])
     print(json.dumps(result, sort_keys=True, allow_nan=False))
     return result
 
