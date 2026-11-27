@@ -69,6 +69,28 @@ def group_head_pairs(rows):
             for key, group in sorted(groups.items())]
 
 
+def historical_training_pairs(records, roster):
+    """Keep prior separate-weight fit comparisons alongside the frozen interventions."""
+    contrasts = {"metadata": ("mean",), "joint": ("content", "constant_joint", "off"),
+                 "constant_joint": ("content",)}
+    for case, historical in roster.items():
+        scene, seed, factor, arm, band = case
+        for reference in contrasts.get(arm, ()):
+            counterpart = (scene, seed, factor, reference, band)
+            original = roster[counterpart]
+            for head in HEADS:
+                candidate = records[(*case, head)]
+                base = records[(*counterpart, head)]
+                require(candidate["n"] == base["n"] == str(historical["n"]), "Historical comparison points differ")
+                yield dict(scene=scene, seed=seed, factor=factor, band=band, head=head, candidate=arm,
+                           reference=reference, n=int(candidate["n"]), candidate_correct=int(candidate["correct"]),
+                           reference_correct=int(base["correct"]),
+                           oa_delta_pp=100*(float(candidate["oa"])-float(base["oa"])),
+                           nll_delta=float(candidate["nll"])-float(base["nll"]),
+                           same_weights=historical["state"] == original["state"],
+                           comparison_scope="historical_separate_training_arms")
+
+
 def publish(root, manifest_sha, capture, plan_sha, cost_source, cost_receipt_sha, out, producer):
     _, blobs = files(root, root / "source-manifest.json", manifest_sha)
     plan = read_pinned(capture / "plan.json", plan_sha)
@@ -167,9 +189,11 @@ def publish(root, manifest_sha, capture, plan_sha, cost_source, cost_receipt_sha
                         for branch, v in block["encoder"].items():
                             encoders.append(dict(**common, block_ordinal=block["ordinal"], branch=branch, **v))
     require(len(coverage) == 228 and forwards <= plan["expected_forwards"], "Registered intervention coverage differs")
+    training_context = list(historical_training_pairs(historical_heads, roster))
     out.mkdir()
     for name, records in (("coverage.csv", coverage), ("head-pairs.csv", heads), ("class-pairs.csv", classes),
                           ("paired-condition-summary.csv", group_head_pairs(heads)),
+                          ("historical-training-arm-reference.csv", training_context),
                           ("scale-contributions.csv", scales), ("encoder-audit.csv", encoders),
                           ("original-cost-reference.csv", original_cost)):
         if records:
