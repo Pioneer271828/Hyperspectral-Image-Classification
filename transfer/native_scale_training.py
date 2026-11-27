@@ -342,7 +342,7 @@ class Run:
         _restore_rng(packet["rng"],self.device)
 
 
-def execute(registered, phase, path, producer, prior=None, *, execution=None, released=None):
+def execute(registered, phase, path, producer, prior=None, *, execution=None, released=None, progress=None):
     run = Run(registered,producer,execution=execution,released=released)
     spec = run.registered
     if released is not None and spec.get("release") is not None:
@@ -357,6 +357,8 @@ def execute(registered, phase, path, producer, prior=None, *, execution=None, re
         run.start()
     for event in spec["training"][start:end]:
         run.update(event)
+        if progress is not None:
+            progress(event["step"])
     packet = run.pack()
     if phase=="completed" and not _exact(prior,packet):
         raise ValueError("Completed native re-entry changed state")

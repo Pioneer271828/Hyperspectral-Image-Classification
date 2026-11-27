@@ -15,19 +15,22 @@ from transfer import native_released_preflight as preflight_api, native_released
 from transfer import native_scale_training as training, native_scale_device as device
 from transfer import p4_runtime_device as p4, registered_development as transport
 from transfer.native_scale_campaign import packet, read
-from transfer.native_released_real import RealReleasedRun
-from transfer.shared_gpu_lease import physical_lease
+from transfer.native_released_real import FIXED_RADIUS_DESIGN, RealReleasedRun
+from transfer.shared_gpu_lease import observed_cuda_device, physical_lease
 from joint_training import _run_lock
 from transfer.xuzhou_multiscale_audit import _exact
 
 
 @contextmanager
-def arithmetic(root, gpu):
+def arithmetic(root, gpu, *, telemetry_only=False):
     if gpu is None:
         with device.arithmetic(p4.CPU) as execution:
             yield execution
         return
-    with physical_lease(gpu), device.arithmetic(p4.CUDA_FP64_WEIGHT, gpu) as execution:
+    with (physical_lease(gpu), device.arithmetic(p4.CUDA_FP64_WEIGHT, gpu,
+                                                enforce_resource_thresholds=not telemetry_only) as execution):
+        if telemetry_only:
+            observed_cuda_device(gpu)
         yield execution
 
 
@@ -105,15 +108,19 @@ def check_real_route(out, phase):
     return "full" if seen == {"full"} else {"resume": "prefix", "completed": "resume"}.get(phase)
 
 
-def real_stage(root, out, preflight_pin, release, case, phase, code, gpu, *, intake=None):
+def real_stage(root, out, preflight_pin, release, case, phase, code, gpu, *, intake=None,
+               telemetry_only=False, progress=None):
     guarded = RealReleasedRun(root, preflight_pin, case, release, out, code, intake=intake)
     if gpu != guarded.physical_uuid:
         raise ValueError("Real sparse execution GPU must match the approved release")
+    if telemetry_only and (gpu is None or guarded.design != FIXED_RADIUS_DESIGN):
+        raise ValueError("Log-only CUDA resources are scoped to the fixed-radius comparison")
     selected = guarded.case
     if (guarded.route == "full" and phase in ("prefix", "resume")) or (guarded.route == "split" and phase == "full"):
         raise ValueError("Phase differs from the released route")
     out.mkdir(exist_ok=True)
-    with _run_lock(out), arithmetic(root, gpu) as execution:
+    numeric_context = arithmetic(root, gpu, telemetry_only=True) if telemetry_only else arithmetic(root, gpu)
+    with _run_lock(out), numeric_context as execution:
         spec = guarded.contract(guarded.classes, selected["model_seed"], selected["arm"],
                                 selected["factor"], code["commit"], numeric=execution.numeric)
         identity = out / "registration.json"
@@ -137,10 +144,16 @@ def real_stage(root, out, preflight_pin, release, case, phase, code, gpu, *, int
         artifacts = [out / f"{phase}{part}" for part in (".pt", ".json", ".intent.json")]
         if any(file.exists() for file in artifacts):
             raise ValueError("A prior real phase artifact is already present")
-        if gpu:
+        if telemetry_only:
+            telemetry = p4.snapshot(gpu)
+        elif gpu:
             p4.gate(gpu)
         transport._json_new(artifacts[2], {"registration": spec_pin, "phase": phase})
-        actual = training.execute(spec, phase, path, code["commit"], state, execution=execution, released=guarded)
+        options = {} if progress is None else {"progress": progress}
+        actual = training.execute(spec, phase, path, code["commit"], state, execution=execution,
+                                  released=guarded, **options)
+        if telemetry_only:
+            actual["device_telemetry"] = telemetry
         return transport._json_new(out / f"{phase}.json",
                                    {**actual, "registration": spec_pin, "checkpoint": transport._pin(path)})
 
