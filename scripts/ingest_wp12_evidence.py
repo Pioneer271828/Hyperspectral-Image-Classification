@@ -55,6 +55,8 @@ def main(argv=None):
         return wp07_quality_cost_review(argv)
     if "--wp07-native-cost-review" in argv:
         return wp07_native_cost_review(argv)
+    if "--wp07-frozen-condition-review" in argv:
+        return wp07_frozen_condition_review(argv)
     if "--wp10-deployment-review" in argv:
         from evaluation.wp12_wp10_deployment import main as wp10_deployment
 
@@ -411,6 +413,35 @@ def wp07_native_cost_review(argv):
                            for source in (root, capture)):
         raise ValueError("Fresh evidence directory separate from the inputs required")
     result = publish(root, args.manifest_sha256, capture, args.plan_sha256, out, code["commit"])
+    print(json.dumps(result, sort_keys=True, allow_nan=False))
+    return result
+
+
+def wp07_frozen_condition_review(argv):
+    from evaluation.wp12_wp07_frozen_conditions import publish
+
+    parser = argparse.ArgumentParser(description="Publish paired frozen WP07 selector interventions")
+    parser.add_argument("--wp07-frozen-condition-review", action="store_true", required=True)
+    parser.add_argument("--inputs", type=Path, required=True)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--capture", type=Path, required=True)
+    parser.add_argument("--plan-sha256", required=True)
+    parser.add_argument("--original-cost", type=Path, required=True)
+    parser.add_argument("--original-cost-receipt-sha256", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--expected-commit", required=True)
+    args = parser.parse_args(argv)
+    code = code_snapshot()
+    require_frozen_code(code)
+    if code["commit"] != args.expected_commit:
+        raise ValueError("Unexpected WP12 evidence consumer commit")
+    sources = [path.resolve(strict=True) for path in (args.inputs, args.capture, args.original_cost)]
+    out = external_directory(args.out)
+    if out.exists() or any(out == source or source in out.parents or out in source.parents for source in sources):
+        raise ValueError("Fresh evidence directory separate from inputs required")
+    root, capture, original_cost = sources
+    result = publish(root, args.manifest_sha256, capture, args.plan_sha256, original_cost,
+                     args.original_cost_receipt_sha256, out, code["commit"])
     print(json.dumps(result, sort_keys=True, allow_nan=False))
     return result
 
