@@ -51,6 +51,8 @@ def main(argv=None):
         return publish_cli(argv)
     if "--classification-cost-review" in argv:
         return classification_cost_review(argv)
+    if "--wp07-quality-cost-review" in argv:
+        return wp07_quality_cost_review(argv)
     if "--wp10-deployment-review" in argv:
         from evaluation.wp12_wp10_deployment import main as wp10_deployment
 
@@ -360,6 +362,28 @@ def classification_cost_review(argv):
     accepted = dict(zip(("path","sha256"),args.combined_acceptance,strict=True)) if args.combined_acceptance else None
     supports = [dict(path=path,sha256=sha) for path,sha in args.support_review]
     print(json.dumps(publish(root,out,code,accepted,supports),ensure_ascii=False),flush=True)
+
+
+def wp07_quality_cost_review(argv):
+    from evaluation.wp12_wp07_quality_cost import publish
+
+    parser = argparse.ArgumentParser(description="Review pinned WP07 accuracy and hardware costs")
+    parser.add_argument("--wp07-quality-cost-review", action="store_true", required=True)
+    parser.add_argument("--inputs", type=Path, required=True)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--expected-commit", required=True)
+    args = parser.parse_args(argv)
+    code = code_snapshot()
+    require_frozen_code(code)
+    if code["commit"] != args.expected_commit:
+        raise ValueError("Unexpected WP12 evidence consumer commit")
+    root, out = args.inputs.resolve(strict=True), external_directory(args.out)
+    if out.exists() or out == root or root in out.parents or out in root.parents:
+        raise ValueError("Fresh evidence directory separate from the inputs required")
+    result = publish(root, root / "source-manifest.json", args.manifest_sha256, out, producer=code["commit"])
+    print(json.dumps(result, sort_keys=True, allow_nan=False))
+    return result
 
 
 def native_real(argv):
