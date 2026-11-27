@@ -12,6 +12,9 @@ from time import perf_counter_ns
 import torch
 
 from compression.int8_torchao_onednn import OneDNNExecutionError, OneDNNUnavailable, load_backend
+from compression.int8_cuda_pointwise import (CudaInt8PointConv, CudaInt8PointConvOptimized, CudaPointwiseExecutionError,
+                                            CudaPointwiseUnavailable, require_cuda_pointwise)
+from compression.int8_model import _replace
 from compression.int8_torchao_reference import TorchAOAffine
 from compression.low_rank_recovery_audit import HEADS, load_package as load_rank_package
 from compression.precision_cost import ResidentPrecisionTile, _tile_identity
@@ -30,6 +33,8 @@ RANK_PLAN = "1b8913423805192d801098abfa46eaec9045b128baf10d4fb3290fd4a08174a5"
 QAT_ARMS = ("fp32", "qat-first", "qat-both", "ternary")
 SEEDS = (64, 512, 2048)
 RANK_ARMS = tuple(f"s{seed}-{arm}" for seed in SEEDS for arm in ("dense", "svd-r16"))
+CUDA_POINTWISE_PROOF = "wp10_cuda_int8_pointwise_v1"
+CUDA_POINTWISE_VARIANTS = {"reference": CudaInt8PointConv, "optimized": CudaInt8PointConvOptimized}
 
 
 def _passes(guards):
@@ -144,7 +149,7 @@ def _choice(plan, requested, partition, gpu, provider):
     return requested, requested, "original_three_head_qualified"
 
 
-def _load(root, plan, arm, provider):
+def _load_archived(root, plan, arm):
     package = deepcopy(_approved_packages(plan)[arm])
     package["weights"] = _local(root, arm+".pt", package["weights"])
     if package["sidecar"] is not None:
@@ -154,7 +159,16 @@ def _load(root, plan, arm, provider):
     else:
         model = load_rank_package(package)
     model.backbone.adapter.cache_attention = False
-    if arm == "qat-first":
+    return model.requires_grad_(False).eval(), package
+
+
+def _load(root, plan, arm, provider, *, cuda_pointwise=False, cuda_variant="reference"):
+    model, package = _load_archived(root, plan, arm)
+    if arm == "qat-first" and cuda_pointwise:
+        _read(_local(root, "backend.json", plan["backend"]))
+        operator = CUDA_POINTWISE_VARIANTS[cuda_variant]
+        _replace(model, LAYER_ORDER[0], operator(model.get_submodule(LAYER_ORDER[0])))
+    elif arm == "qat-first":
         model = load_backend(_local(root, "backend.json", plan["backend"]), TorchAOAffine(provider),
                              enabled=True, native=model)
     return model.requires_grad_(False).eval(), package
@@ -166,7 +180,48 @@ def _expected(plan, arm):
     return plan["proofs"][arm]["output_hashes"]
 
 
-def execute(root, expected, out, code, *, requested=None, partition="native", gpu=None, provider=None):
+def read_cuda_pointwise_proof(pin, plan, numeric, code, *, cuda_variant="reference"):
+    proof = json.loads(_read(dict(zip(("path", "sha256"), pin, strict=True))))
+    expected = (CUDA_POINTWISE_PROOF, "passed", QAT_PLAN, code["source_hash"],
+                numeric["physical_uuid"], numeric["torch"], numeric["cuda"], numeric["driver"],
+                plan["resident_inputs"]["sha256"], plan["packages"]["qat-first"]["weights"]["sha256"],
+                plan["packages"]["fp32"]["weights"]["sha256"])
+    observed = tuple(proof[key] for key in ("schema", "status", "plan_sha256", "source_hash", "uuid",
+                     "torch", "cuda", "driver", "observations_sha256", "qat_weight_sha256", "fp32_weight_sha256"))
+    if (observed != expected or proof.get("variant", "reference") != cuda_variant
+            or proof["cpu_qat_archived_exact"] is not True
+            or proof["cpu_fp32_archived_exact"] is not True or proof["boundary_exact"] is not True
+            or proof["guards_inherited_by_all_pixel_decision_identity"] is not True
+            or proof["native_cuda_int_mm_calls"] != 5 or proof["integer_cuda_kernel_calls"] != 5
+            or set(proof["qat_cpu_gpu"]) != set(HEADS) or set(proof["fp32_cpu_gpu"]) != set(HEADS)
+            or not all(row["tolerance_violations"] == row["argmax_changed"] == 0
+                       and row["pixels"] == 3920 and row["probabilities"] == 35280
+                       for name in ("qat_cpu_gpu", "fp32_cpu_gpu") for row in proof[name].values())):
+        raise ValueError("CUDA pointwise proof does not qualify this executable, device and frozen capsule")
+    return pin[1]
+
+
+def run_precision_scan(runtime, requests, optimized_layer=None):
+    if optimized_layer is None:
+        return runtime.run(requests, "full")
+    started = perf_counter_ns()
+    with optimized_layer.pending_inputs() as checks:
+        try:
+            result = runtime.run(requests, "full")
+        except ValueError:
+            if optimized_layer.inputs_finite(checks):
+                raise
+            # A nonfinite activation can also propagate to another branch.
+            result = None
+        if result is not None and len(checks) == 2*len(requests) and optimized_layer.inputs_finite(checks):
+            return result
+        stats = result["counts"] if result is not None else {"full_calls":len(checks)//2}
+        error = CudaPointwiseExecutionError("Invalid or incomplete deferred CUDA pointwise input check")
+        raise RouteFailure(requests[-1].key, dict(stats, failed_elapsed_ms=clock_ms(started))) from error
+
+
+def execute(root, expected, out, code, *, requested=None, partition="native", gpu=None, provider=None,
+            cuda_pointwise_proof=None, cuda_pointwise_variant="reference"):
     root = root.resolve(strict=True)
     out = _new_output(out)
     if out.is_relative_to(root):
@@ -177,10 +232,21 @@ def execute(root, expected, out, code, *, requested=None, partition="native", gp
     _, plan = read_source(root/"source-plan.json", expected)
     requests = read_requests(root, plan)
     requested, arm, reason = _choice(plan, requested, partition, gpu, provider)
+    if (cuda_pointwise_variant not in CUDA_POINTWISE_VARIANTS
+            or (cuda_pointwise_variant != "reference" and cuda_pointwise_proof is None)):
+        raise ValueError("A qualified explicit proof is required for the optimized CUDA pointwise variant")
+    if cuda_pointwise_proof is not None:
+        if expected != QAT_PLAN or requested != "qat-first" or gpu is None:
+            raise ValueError("CUDA pointwise opt-in requires a physical GPU and archived qat-first request")
+        if partition == "native":
+            arm, reason = "qat-first", "cuda_pointwise_qualified"
+        else:
+            reason = "integer_partition_not_qualified"
     prep_ms = clock_ms(started)
     before = snapshot(gpu) if gpu is not None else None
     kernels = Counter()
     recovered = None
+    qualification = None
     load_ms = []
     with deployment_arithmetic(gpu, kernel_calls=kernels) as numeric:
         device = numeric["device"]
@@ -188,21 +254,36 @@ def execute(root, expected, out, code, *, requested=None, partition="native", gp
             torch.cuda.reset_peak_memory_stats()
             requests = place_requests(requests, device)
 
-        def run(which):
+        def run(which, cuda_integer=False):
             load_start = perf_counter_ns()
-            model, package = _load(root, plan, which, provider)
+            model, package = (_load(root, plan, which, provider, cuda_pointwise=True,
+                                    cuda_variant=cuda_pointwise_variant) if cuda_integer
+                              else _load(root, plan, which, provider))
             runtime = Runtime(device=device, full=model, partition=partition)
+            checked = model.get_submodule(LAYER_ORDER[0]) if cuda_integer and cuda_pointwise_variant == "optimized" else None
             load_ms.append(clock_ms(load_start))
-            return runtime.run(requests, "full"), package
+            return run_precision_scan(runtime, requests, checked), package
 
+        cuda_integer = cuda_pointwise_proof is not None and arm == "qat-first"
         try:
-            result, package = run(arm)
-        except (OneDNNUnavailable, RouteFailure) as error:
-            operator_failure = isinstance(error, RouteFailure) and isinstance(error.__cause__, OneDNNExecutionError)
-            if arm != "qat-first" or (not isinstance(error, OneDNNUnavailable) and not operator_failure):
+            if cuda_integer:
+                require_cuda_pointwise(device)
+                qualification = read_cuda_pointwise_proof(cuda_pointwise_proof, plan, numeric, code,
+                                                          cuda_variant=cuda_pointwise_variant)
+            result, package = run(arm, cuda_integer)
+        except (OneDNNUnavailable, CudaPointwiseUnavailable, RouteFailure) as error:
+            operator_failure = isinstance(error, RouteFailure) and isinstance(
+                error.__cause__, CudaPointwiseExecutionError if cuda_integer else OneDNNExecutionError)
+            if arm != "qat-first" or (not isinstance(error, (OneDNNUnavailable, CudaPointwiseUnavailable))
+                                      and not operator_failure):
                 raise
             recovered = error.stats if operator_failure else {"graph_builds":0, "full_calls":0}
-            arm, reason = "fp32", "onednn_execution_failed" if operator_failure else "onednn_prepack_unavailable"
+            arm = "fp32"
+            if cuda_integer:
+                reason = "cuda_pointwise_execution_failed" if operator_failure else "cuda_pointwise_unavailable"
+                cuda_integer = False
+            else:
+                reason = "onednn_execution_failed" if operator_failure else "onednn_prepack_unavailable"
             result, package = run(arm)
         predictions = [tuple(value.detach().cpu() for value in row) for row in result.pop("predictions")]
         peaks = (dict(allocated=torch.cuda.max_memory_allocated(), reserved=torch.cuda.max_memory_reserved())
@@ -220,7 +301,11 @@ def execute(root, expected, out, code, *, requested=None, partition="native", gp
                requested=requested, executed=arm, reason=reason, partition=partition,
                selected_weight_sha256=package["weights"]["sha256"], selected_state=package["state"],
                bytes=package["bytes"], quantized_paths=[LAYER_ORDER[0]] if arm=="qat-first" else [],
-               precision="onednn_u8s8" if arm=="qat-first" else "fp32", calibration_updates=0,
+               precision=("cuda_s8s8_s32" if cuda_integer else "onednn_u8s8") if arm=="qat-first" else "fp32",
+               **({"cuda_pointwise_proof_sha256":qualification,
+                   "cuda_pointwise_variant":cuda_pointwise_variant if cuda_integer else None}
+                  if cuda_pointwise_proof is not None else {}),
+               calibration_updates=0,
                optimizer_updates=0, query_reads=0, label_reads=0, recovered_attempt=recovered,
                arithmetic=numeric, graph_kernels=dict(kernels), device_before=before, device_after=after,
                cpu_archived_exact=archived_exact, predictions_sha256=sha(path), wall_ms=clock_ms(started),
