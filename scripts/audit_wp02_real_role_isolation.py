@@ -14,7 +14,8 @@ import torch
 
 from model.research_config import digest
 from research_runtime import code_snapshot, hash_file, require_frozen_code, tensor_hash
-from transfer import development_bank, native_production_provider as production, native_scale_device, p4_runtime_device as p4
+from transfer import development_bank, development_bank_custody
+from transfer import native_production_provider as production, native_scale_device, p4_runtime_device as p4
 from transfer.development_blocks import array_hash
 from transfer.g3_training import state_hash
 from transfer.native_production_model import Switches, export_production, open_production
@@ -124,10 +125,15 @@ def train_image_extent(bank):
 
 def study(root, publication, scene, scratch, code):
     started = perf_counter()
-    bank, _, _ = open_bank(root, scene, publication=publication)
+    bank, _, intake = open_bank(root, scene, publication=publication)
     train, val = (bank.role_rows(role) for role in ("devtrain","devval"))
     require((len(train),len(val),sum(bool(r["samples"]) for r in train)) == EXPECTED[scene][:3],
             "Existing development authorization differs")
+    verified_published_sources = None
+    if scene == PAVIA:
+        verified_published_sources = development_bank_custody.protect(intake)
+        require(verified_published_sources > 0 and rejection(lambda: intake.read(train[0])),
+                "The completed-bank consumer still owns a raw image reader")
     sup, calibration = ({i for row in rows for i,_ in row["samples"]} for rows in (train,val))
     by_parent = ({row["parent_tile"] for row in rows} for rows in (train,val))
     parent_fit, parent_cal = by_parent
@@ -200,6 +206,7 @@ def study(root, publication, scene, scratch, code):
     return dict(scene=scene, bank_sha256=bank.pin["sha256"], released_blocks=[len(train),len(val)],
             training_with_points=EXPECTED[scene][2], released_points=[len(sup),len(calibration)],
             role_overlap=0, parent_overlap=0, calibrated_blocks_for_negative=1,
+            verified_published_sources=verified_published_sources,
             training_reads=len(reads), fitting_unique_blocks=len({tile for _,tile in reads}),
             train_schedule_sha256=digest(schedule), validation_schedule_sha256=digest(validation),
             original_statistics_sha256=bank.release.statistics["statistics_hash"],
