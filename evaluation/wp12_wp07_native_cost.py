@@ -1,9 +1,10 @@
 """Pair WP07 frozen-view timing with the original scored development endpoints."""
-from collections import Counter
+from collections import Counter, defaultdict
 import csv
 from hashlib import sha256
 import json
 import math
+from statistics import median
 
 from evaluation.wp12_cost_primitives import pin, timing_summary
 from evaluation.wp12_wp07_quality_cost import (
@@ -13,6 +14,7 @@ from evaluation.wp12_wp07_quality_cost import (
 BOUNDARY = "synchronized_native_forward_graph_and_trace_from_fixed_host_view"
 GPUS = {"xuzhou": "GPU-0c958696-3721-4009-628f-befb0ef9b867",
         "whu-honghu": "GPU-1c123d1c-2962-6a75-ca3a-b2f13a09e964"}
+GPU_LABELS = {"xuzhou": "LXC GPU0", "whu-honghu": "LXC GPU6"}
 HISTORICAL_JOURNAL = "a0ffda3c740b53e6b98a8d9c313e20a235fbe5f0688ba6ba051b2023c6e56c76"
 NON_JOINT_ARMS = ("fixed", "mean", "content", "metadata", "cnn_content", "graph_content", "constant_joint")
 
@@ -51,7 +53,8 @@ def measurements(capture, expected, roster):
             require(case["case"] == f'{scene}/{case["seed"]}/{case["factor"]}/{case["variant"]}' and
                     type(case["pixels"]) is int and case["pixels"] > 0, "Malformed registered case")
             path = capture / gpu / f"{index:03d}.json"
-            panel = json.loads(path.read_bytes()) if path.is_file() else None
+            panel_bytes = path.read_bytes() if path.is_file() else None
+            panel = json.loads(panel_bytes) if panel_bytes is not None else None
             if panel is not None:
                 require(panel["case"] == case["case"] and panel["status"] in ("verified", "failed"),
                         "Timing receipt does not bind its planned case")
@@ -84,6 +87,8 @@ def measurements(capture, expected, roster):
                             and snapshot["free_mib"] >= 0, "Device sample differs from the paired physical GPU")
                 entry = {**quality, "boundary": "fixed_host_view", "timed_blocks": 1, "pixels": case["pixels"],
                          "repeats": plan["repeats"], "p50_ms": stat["p50_ms"], "p95_ms": stat["p95_ms"],
+                         "samples_ms": json.dumps(stat["wall_ms"], separators=(",", ":")),
+                         "capture_sha256": sha256(panel_bytes).hexdigest(),
                          "throughput": stat["blocks_per_second"], "throughput_unit": "blocks/s (1000 / median ms)",
                          **{k: raw[k] for k in ("observation", "graph", "heads")},
                          "driver": raw["before"]["driver"], "free_before_mib": raw["before"]["free_mib"],
@@ -144,13 +149,30 @@ def paired_rows(matches, heads, classes):
     return matched, comparisons, protected
 
 
+def mode_costs(comparisons):
+    groups = defaultdict(list)
+    axes = ("scene", "factor", "band", "candidate", "reference", "device")
+    for row in comparisons:
+        if row["head"] == "fused":
+            groups[tuple(row[field] for field in axes)].append(row)
+    return [{**dict(zip(axes, key, strict=True)), "seed_pairs": len(rows),
+             "candidate_median_p50_ms": median(row["candidate_p50_ms"] for row in rows),
+             "reference_median_p50_ms": median(row["reference_p50_ms"] for row in rows),
+             "median_paired_p50_delta_ms": median(row["p50_delta_ms"] for row in rows),
+             "median_paired_p95_delta_ms": median(row["p95_delta_ms"] for row in rows),
+             "median_paired_throughput_delta_blocks_per_s": median(
+                 row["throughput_delta_blocks_per_s"] for row in rows),
+             "p50_faster_pairs": sum(row["p50_delta_ms"] < 0 for row in rows)}
+            for key, rows in sorted(groups.items())]
+
+
 def publish(root, manifest_sha, capture, plan_sha, out, producer):
     _, blobs = files(root, root / "source-manifest.json", manifest_sha)
     plan = json.loads((capture / "plan.json").read_bytes())
     require(plan["checkpoint_table"] == sha256(blobs["accuracy-checkpoints.csv"]).hexdigest(),
             "Registered checkpoint roster and pinned accuracy archive differ")
     quality, historical_gates = wp07_quality(blobs)
-    roster = unique((dict(row, device=GPUS[row["scene"]], backend="LXC CUDA deterministic original",
+    roster = unique((dict(row, device=GPU_LABELS[row["scene"]], backend="LXC CUDA deterministic original",
                           population=sha256(f'{manifest_sha}/{row["scene"]}/devval'.encode()).hexdigest())
                      for row in quality), endpoint)
     costs, missing = measurements(capture, plan_sha, roster)
@@ -172,6 +194,7 @@ def publish(root, manifest_sha, capture, plan_sha, out, producer):
     table(out / "coverage.csv", coverage, list(coverage[0]))
     table(out / "coverage-summary.csv", summary, list(summary[0]))
     for name, rows in (("costs.csv", costs), ("matched-heads.csv", matched), ("paired.csv", comparisons),
+                       ("mode-costs.csv", mode_costs(comparisons)),
                        ("paired-classes.csv", protected), ("historical-gates.csv", historical_gates)):
         if rows:
             table(out / name, rows, list(rows[0]))
