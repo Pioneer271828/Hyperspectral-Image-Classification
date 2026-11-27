@@ -126,7 +126,7 @@ def measure(args, key, row, code, pins, cases, released, execution, index):
         require(actual.receipt["observation"] == original["observation"]
                 and array_hash(labels) == original["labels"] and targets.summary() == original["released"]
                 and guard.stage_evidence(actual)["historical_observation"] == original["historical_observation"]
-                and (None if condition is None else condition.source_key) == original["condition_key"],
+                and digest(None if condition is None else condition.source_key) == digest(original["condition_key"]),
                 "Frozen development input differs")
         views[band] = actual, condition
         metadata[band] = dict(observation=original["observation"], graph=digest(original["graph"]),
