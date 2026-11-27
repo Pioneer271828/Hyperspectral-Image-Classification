@@ -20,8 +20,10 @@ from tests.test_curriculum_cli import prepared
 
 
 class JointOrderTests(unittest.TestCase):
-    def fixture(self, root, classes):
-        base = prepared(root, classes=classes, arm="off")
+    def fixture(self, root, classes, *, updates=None):
+        if classes == 22 and updates is None:
+            updates = 48
+        base = prepared(root, classes=classes, arm="off", updates=updates)
         request = dev._json_new(root/"request.json", dict(
             weights=base["source"], sidecar=base["metadata"], development=base["development"], exposure=base["exposure"],
         ))
@@ -60,6 +62,11 @@ class JointOrderTests(unittest.TestCase):
                     for endpoint in row["endpoints"].values():
                         self.assertEqual(set(endpoint["heads"]), {"fused", "graph", "cnn"})
                         self.assertEqual(endpoint["heads"]["cnn"]["support"], [5]*classes)
+
+    def test_short_22_class_pool_cannot_fake_an_observation_contrast(self):
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "no nondegenerate observation order contrast"):
+                self.fixture(Path(folder), 22, updates=24)
 
     def test_same_band_count_with_wrong_identity_refused(self):
         with TemporaryDirectory() as folder:
