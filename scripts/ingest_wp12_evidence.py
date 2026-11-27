@@ -51,6 +51,10 @@ def main(argv=None):
         return publish_cli(argv)
     if "--classification-cost-review" in argv:
         return classification_cost_review(argv)
+    if "--wp07-end-to-end-review" in argv:
+        from evaluation.wp12_wp07_reviewed_archives import main as wp07_end_to_end
+
+        return wp07_end_to_end(argv)
     if "--wp07-quality-cost-review" in argv:
         return wp07_quality_cost_review(argv)
     if "--wp07-native-cost-review" in argv:

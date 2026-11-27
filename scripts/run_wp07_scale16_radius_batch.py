@@ -30,6 +30,7 @@ MIN_FREE = 56_000_000
 HISTORIC_PER_CASE = 4_056_987
 HISTORIC_SINGLE = 1_378_505
 CUSHION = 4_000_000
+EXECUTION_AUTHORITY = "wp07_scale16_fixed_radius_batch_authority_v1"
 
 
 def require(ok, reason):
@@ -47,6 +48,15 @@ def stamp():
 
 def report_event(event, **values):
     print(json.dumps(dict(event=event, time=stamp(), **values), sort_keys=True), flush=True)
+
+
+def validate_launch_authority(approval, code, destination, backup):
+    expected = {"schema": EXECUTION_AUTHORITY, "decision": "approved",
+                "engineering_commit": code["commit"], "source_hash": code["source_hash"],
+                "scientific_plan_sha256": APPROVED_PLAN, "destination": str(destination),
+                "backup": str(backup), "physical_uuid": PAIRED_DEVICE, "optimizer_updates": 372,
+                "runtime_resource_policy": "telemetry_only", "query_authorized": False, "raw_gt_authorized": False}
+    require(approval == expected, "The execution authority does not bind the exact radius launch")
 
 
 def release(root, preflight, case, destination, code, route, *, fixture=False):
@@ -118,6 +128,8 @@ def run(args, code):
     require(not args.out.exists() and not args.backup.exists()
             and args.out.resolve().parent == root and args.backup.resolve().parent == backups,
             "Expected fresh registered persistent staging and backup locations")
+    authority = dict(zip(("path","sha256"), args.execution_authority, strict=True))
+    validate_launch_authority(read(authority, root), code, args.out, args.backup)
     payload = args.draft.read_bytes()
     require(sha(payload) == APPROVED_PLAN, "Scientific registration bytes differ from the authorized draft")
     draft = json.loads(payload)
@@ -145,6 +157,7 @@ def run(args, code):
     new = dict(engineering=code["commit"], utilization_ceiling_pct=None, free_memory_min_mib=None)
     launch = dict(scientific_plan_sha256=pin["sha256"], scientific_diff=[], previous=old, current=new,
                   previous_metadata_sha256=digest(old), current_metadata_sha256=digest(new),
+                  execution_authority_sha256=authority["sha256"],
                   device="LXC GPU0", physical_identity_verified=True, launch_free_bytes=free_before,
                   qualification=qualification, optimizer_updates_upper_bound=372, case_order=[seed_cases[k]["id"] for k in order])
     transport._json_new(args.out / "launch.json", launch)
@@ -219,6 +232,7 @@ def main():
     for name in ("runs", "backups", "draft", "scratch", "out", "backup"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--expected-commit", required=True)
+    parser.add_argument("--execution-authority", required=True, nargs=2, metavar=("PATH","SHA256"))
     args = parser.parse_args()
     code = code_snapshot()
     require_frozen_code(code)
