@@ -1,0 +1,103 @@
+{
+  "state": "proposal_waiting_for_product_and_role_release",
+  "reference_issue": 529,
+  "registration_authority": null,
+  "sealed_confirmation_release_sha256": null,
+  "role_policy": {
+    "source_fitting": "TEAK NEON 2023-07 with authorized same-year USGS map labels",
+    "target_paired_confirmation": "NIWO 2023 NEON and EMIT views on identical cells, with independently adjudicated reference",
+    "target_fitting_selection_calibration": "none",
+    "confirmation_labels_allowed": false,
+    "target_query_opened": false
+  },
+  "source": {
+    "site": "TEAK",
+    "product": "NEON DP3.30006.002",
+    "candidate_month": "2023-07",
+    "release_and_payload_sha256": null,
+    "actual_footprint_and_flight_dates_sha256": null,
+    "label_release_sha256": null
+  },
+  "target": {
+    "site": "NIWO",
+    "NEON": {
+      "product": "DP3.30006.002",
+      "candidate_month": "2023-08",
+      "release_and_payload_sha256": null,
+      "actual_footprint_and_flight_dates_sha256": null
+    },
+    "EMIT": {
+      "product": "EMITL2ARFL.001",
+      "granule": "EMIT_L2A_RFL_001_20230625T170814_2317611_005",
+      "concept_id": "G2736967625-LPCLOUD",
+      "reflectance_mask_and_metadata_sha256": null
+    }
+  },
+  "alignment": {
+    "proposed_metric_grid": "EPSG:5070, 60 m cells with edges at multiples of 60 m",
+    "pair_support_and_role_mask_sha256": null,
+    "native_band_qa_and_radiometry_sha256": null,
+    "canonical_order_sha256": null,
+    "wavelength_nm": {
+      "first": 450,
+      "last": 1000,
+      "spacing": 25,
+      "max_native_bracket_gap": 12
+    },
+    "minimum_complete_patch": "7 x 7 valid, role-local, common cells",
+    "max_acquisition_day_gap": 60,
+    "pair_grid_geometry_and_actual_day_gaps_sha256": null
+  },
+  "labels": {
+    "common_native_codes": [
+      [
+        41,
+        42,
+        43
+      ],
+      [
+        52,
+        71
+      ]
+    ],
+    "names": [
+      "forest",
+      "shrub/scrub or herbaceous cover"
+    ],
+    "label_footprint_and_prior_exposure_sha256": null,
+    "class_codes_disallowed": "all other codes, unresolved or mixed footprint",
+    "reference_and_rights_receipt_sha256": null
+  },
+  "denominators": {
+    "candidate_named_sites": 2,
+    "candidate_target_site_pairs": 1,
+    "admitted_confirmation_acquisition_pairs": 0,
+    "admitted_confirmation_spatial_units": 0,
+    "admitted_confirmation_cells": 0,
+    "eligible_target_units_by_class": null,
+    "eligible_target_cells_by_class": null,
+    "distinct_target_acquisition_pairs_after_QA": null
+  },
+  "baseline": {
+    "suite": "fixed C8 transform and source-only Euclidean centroid",
+    "fits": 1,
+    "parameter_selection": "none",
+    "optimizer_updates": 0,
+    "fitted_checkpoint_sha256": null,
+    "frozen_target_prediction_sha256": null
+  },
+  "scoring": {
+    "paired_order": "EMIT minus NEON on the same target cells",
+    "primary": "equal spatial-unit mean paired OA difference (pp)",
+    "secondary": [
+      "per-sensor cell OA",
+      "cell OA difference and discordant counts",
+      "class recalls and denominators",
+      "paired NLL (centroid logistic-distance scores)"
+    ],
+    "performance_gate": null
+  },
+  "new_payloads": 0,
+  "real_fits": 0,
+  "confirmation_label_reads": 0
+}
