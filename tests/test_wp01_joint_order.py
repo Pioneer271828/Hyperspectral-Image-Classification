@@ -65,13 +65,19 @@ class JointOrderTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             pin, code = self.fixture(Path(folder), 3)
             _, _, inputs, _ = cli.registered(pin, code)
-            obs = inputs[4].to_dict()
-            limited = next(item for item in obs["training"] if len(item["selected_band_ids"]) < len(obs["bands"]["band_ids"]))
-            limited["selected_band_ids"].reverse()
-            obs["policy_hash"] = digest({k: v for k, v in obs.items() if k != "policy_hash"})
-            with patch.object(inputs[4], "to_dict", return_value=obs):
-                with self.assertRaises(ValueError):
-                    OrderedObservation(inputs[4], list(range(len(obs["training"]))))
+            original = inputs[4].to_dict()
+            for mutation in ("reverse", "drop"):
+                with self.subTest(mutation=mutation):
+                    obs = deepcopy(original)
+                    limited = next(item for item in obs["training"] if len(item["selected_band_ids"]) < len(obs["bands"]["band_ids"]))
+                    if mutation == "reverse":
+                        limited["selected_band_ids"].reverse()
+                    else:
+                        limited["selected_band_ids"].pop()
+                    obs["policy_hash"] = digest({k: v for k, v in obs.items() if k != "policy_hash"})
+                    with patch.object(inputs[4], "to_dict", return_value=obs):
+                        with self.assertRaises(ValueError):
+                            OrderedObservation(inputs[4], list(range(len(obs["training"]))))
 
     def test_missing_joint_event_and_wrong_ordering_rejected(self):
         from transfer.curriculum_joint_order import validate_orders

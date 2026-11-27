@@ -100,9 +100,15 @@ def design(inputs):
             or teacher["score_hash"] != digest({k: v for k, v in teacher.items() if k != "score_hash"})):
         raise ValueError("Fixed teacher/source score identity differs")
     trials, witnesses = {}, {}
+    rows = observation.to_dict()["training"]
     for seed, plan in sorted(plans.items()):
         order, witness = build_orders(plan, observation, teacher)
-        witnesses[seed] = witness
+        pixel_bands = 0
+        for event, observed in zip(plan.to_dict()["events"], rows, strict=True):
+            y0, y1, x0, x1 = scene.plan["tiles"][event["tile_id"]]["box"]
+            pixel_bands += (y1-y0)*(x1-x0)*len(observed["selected_band_ids"])
+        witnesses[seed] = dict(witness, pixel_bands=pixel_bands)
+        witness = witnesses[seed]
         for arm, slots in order.items():
             trials[f"s{seed}-{arm}"] = (seed, (arm, slots, observation, witness))
     first = next(iter(plans.values()))
@@ -188,6 +194,7 @@ def preflight(pin, code, out):
                 _verify_view(scene, record, tile, "training", view, raw)
     out.mkdir()
     rows = {}
+    initial_heads = None
     for case, (seed, trial) in trials.items():
         run = new_run(source, scene, record, plans[seed], trial)
         if run.contract_hash != value["contracts"][case]:
@@ -202,11 +209,15 @@ def preflight(pin, code, out):
                 or restored.rng.bit_generator.state != run.rng.bit_generator.state
                 or restored.ledger.snapshot() != run.ledger.snapshot()):
             raise ValueError("Zero-step state, optimizer, initialization or cursor differs")
+        if initial_heads is None:
+            run._evaluate(run.model)
+            initial_heads = run.recent_validation[-1]
         rows[case] = dict(sha256=sha, bytes=file.stat().st_size, initialized_state=value["source_state"], updates=0)
     require_frozen_code(code)
     return dev._json_new(out/"preflight.json", dict(
         status="passed", registration=pin, cases=rows, unique_train_views_checked=len(checked),
-        original_graph_audited_at_each_band_count=graph_shapes, model_forwards=len(graph_shapes),
+        original_graph_audited_at_each_band_count=graph_shapes, audited_train_forwards=len(graph_shapes),
+        initial_full_development_heads=initial_heads,
         real_optimizer_updates=0, gt=0, query=0,
     ))
 

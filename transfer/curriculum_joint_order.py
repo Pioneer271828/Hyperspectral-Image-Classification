@@ -100,13 +100,22 @@ def build_orders(plan, policy, teacher):
                             loss_denominator=len(ids), class_denominators=denominators,
                             observation_record=obs["record_hash"], band_ids=obs["selected_band_ids"]))
     validate_orders(orders, records, samples, masks)
+    masks_by_sample = {}
+    for sample, mask, score in zip(samples, masks, difficulty["sample"], strict=True):
+        masks_by_sample.setdefault((sample, score), set()).add(mask)
+    compatible_rectangles = sum(
+        len({len(mask[0]) for mask in left & right}) > 1
+        for ((_, score_left), left), ((_, score_right), right) in combinations(masks_by_sample.items(), 2)
+        if score_left != score_right
+    )
     return orders, dict(
         event_multiset_sha256=digest(sorted(digest(row) for row in records)),
         joint_spectral_support_visits=sum(len(mask[0]) * len(event[2]) for event, mask in zip(samples, masks, strict=True)),
         sample_visits=sum(len(event[2]) for event in samples),
         band_visits=sum(len(mask[0]) for mask in masks),
         changed_order_hashes={arm: digest(rows) for arm, rows in orders.items()},
-        factors=stats, simultaneous_factor_slots=0,
+        factors=stats, simultaneous_factor_slots=0, compatible_crossed_sample_pairs=compatible_rectangles,
+        band_count_histogram=dict(sorted((str(n), count) for n, count in Counter(len(m[0]) for m in masks).items())),
     )
 
 
