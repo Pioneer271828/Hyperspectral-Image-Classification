@@ -24,8 +24,9 @@ ARM = "qat-first"
 LAYER = wp.LAYER_ORDER[0]
 
 
-def run(runtime, requests):
-    return [tuple(value.cpu() for value in row) for row in runtime.run(requests, "full")["predictions"]]
+def run(runtime, requests, optimized_layer=None):
+    result = wp.run_precision_scan(runtime, requests, optimized_layer)
+    return [tuple(value.cpu() for value in row) for row in result["predictions"]]
 
 
 def hashes(predictions):
@@ -105,7 +106,7 @@ def layer_check(backend, one_dnn, samples):
     return rows
 
 
-def qualifier(cap, plan, gpu, code):
+def qualifier(cap, plan, gpu, code, *, cuda_variant="reference"):
     requests = wp.read_requests(cap, plan)
     one_dnn, cpu_fp32, cpu_qat, cpu_seconds = cpu_reference(cap, plan, requests)
     before = snapshot(gpu)
@@ -115,7 +116,7 @@ def qualifier(cap, plan, gpu, code):
         gpu_requests = place_requests(requests, numeric["device"])
         fp32, _ = wp._load(cap, plan, "fp32", None)
         cuda_fp32 = run(Runtime(device=numeric["device"], full=fp32), gpu_requests)
-        model, _ = wp._load(cap, plan, ARM, None, cuda_pointwise=True)
+        model, _ = wp._load(cap, plan, ARM, None, cuda_pointwise=True, cuda_variant=cuda_variant)
         runtime = Runtime(device=numeric["device"], full=model)
         layer = model.get_submodule(LAYER)
         captured = []
@@ -123,7 +124,7 @@ def qualifier(cap, plan, gpu, code):
         try:
             events = [torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
             with torch.profiler.profile(activities=events) as observer:
-                cuda_qat = run(runtime, gpu_requests)
+                cuda_qat = run(runtime, gpu_requests, layer if cuda_variant == "optimized" else None)
         finally:
             layer.forward = original
         counts = Counter(e.name for e in observer.events() if str(e.device_type).endswith("CUDA"))
@@ -147,6 +148,7 @@ def qualifier(cap, plan, gpu, code):
               and all(row["tolerance_violations"] == row["argmax_changed"] == 0
                       for result in (qat, dense) for row in result.values()))
     return dict(schema=wp.CUDA_POINTWISE_PROOF, status="passed" if passed else "failed", tested_commit=code["commit"],
+                variant=cuda_variant,
                 source_hash=code["source_hash"], plan_sha256=wp.QAT_PLAN, uuid=gpu, torch=numeric["torch"],
                 cuda=numeric["cuda"], driver=numeric["driver"], cudnn=numeric["cudnn"],
                 observations_sha256=plan["resident_inputs"]["sha256"],
@@ -169,6 +171,7 @@ def main():
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--gpu", required=True)
+    parser.add_argument("--variant", choices=tuple(wp.CUDA_POINTWISE_VARIANTS), default="reference")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     code = code_snapshot()
@@ -181,7 +184,7 @@ def main():
     if out == cap or out.is_relative_to(cap):
         raise ValueError("Review output must be outside the frozen capsule")
     _, plan = wp.read_source(cap / "source-plan.json", wp.QAT_PLAN)
-    proof = qualifier(cap, plan, args.gpu, code)
+    proof = qualifier(cap, plan, args.gpu, code, cuda_variant=args.variant)
     require_frozen_code(code)
     write_json(out, proof)
     return 0 if proof["status"] == "passed" else 2

@@ -69,6 +69,8 @@ def frozen_commands(commands):
     precision.add_argument("--torchao-source", type=Path)
     precision.add_argument("--cuda-int8-pointwise", nargs=2, metavar=("PROOF_JSON", "SHA256"),
                            help="Opt in to the qualified frozen qat-first CUDA integer point convolution")
+    precision.add_argument("--cuda-int8-pointwise-variant", choices=("reference", "optimized"),
+                           default="reference")
     for stage in (deploy, precision):
         stage.add_argument("--inputs", type=Path, required=True)
         stage.add_argument("--input-sha256", required=True)
@@ -88,7 +90,8 @@ def frozen_deployment(args, code, out):
 
         deploy_precision(args.inputs, args.input_sha256, out, code, requested=args.arm,
                          partition=args.partition, gpu=args.gpu, provider=args.torchao_source,
-                         cuda_pointwise_proof=args.cuda_int8_pointwise)
+                         cuda_pointwise_proof=args.cuda_int8_pointwise,
+                         cuda_pointwise_variant=args.cuda_int8_pointwise_variant)
         return
 
     from inference.wp11_frozen_deployment import deployment_arithmetic, open_runtime, place_requests, read_inputs, sha

@@ -2,12 +2,16 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from contextlib import contextmanager
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
 
 import torch
 
 from inference import wp10_precision_deployment as wp
+from compression.int8_cuda_pointwise import CudaPointwiseExecutionError
+from inference.native_deployment import RouteFailure
 from scripts.qualify_wp10_cuda_pointwise import compare
 
 
@@ -73,3 +77,36 @@ class CudaPointwiseQualificationTests(unittest.TestCase):
         self.assertEqual(values["fused"]["tolerance_violations"], 0)
         self.assertEqual(values["fused"]["argmax_changed"], 1)
         self.assertEqual(values["cnn"]["argmax_changed"], 0)
+
+    def test_proof_only_qualifies_its_implementation_variant(self):
+        with TemporaryDirectory() as temp:
+            pin = self.pinned(Path(temp)/"qualification.json", dict(self.proof, variant="optimized"))
+            with self.assertRaisesRegex(ValueError, "does not qualify"):
+                wp.read_cuda_pointwise_proof(pin, self.plan, self.numeric, self.code)
+            self.assertEqual(wp.read_cuda_pointwise_proof(
+                pin, self.plan, self.numeric, self.code, cuda_variant="optimized"), pin[1])
+
+    def test_scan_validates_deferred_input_before_returning_outputs(self):
+        marks = []
+
+        @contextmanager
+        def pending():
+            marks.clear()
+            yield marks
+
+        layer = SimpleNamespace(pending_inputs=pending, inputs_finite=all)
+        requests = [SimpleNamespace(key="last-tile")]
+        for observed in ([True, True], [True, False], []):
+            def scan(_, mode):
+                self.assertEqual(mode, "full")
+                marks.extend(observed)
+                return {"counts":{"full_calls":1}, "predictions":[1]}
+
+            runtime = SimpleNamespace(run=scan)
+            if observed == [True, True]:
+                self.assertEqual(wp.run_precision_scan(runtime, requests, layer)["predictions"], [1])
+            else:
+                with self.assertRaises(RouteFailure) as captured:
+                    wp.run_precision_scan(runtime, requests, layer)
+                self.assertIsInstance(captured.exception.__cause__, CudaPointwiseExecutionError)
+                self.assertEqual(captured.exception.stats["full_calls"], 1)
