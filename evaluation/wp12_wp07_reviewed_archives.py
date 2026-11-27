@@ -90,8 +90,8 @@ def cost_rows(quality, blobs, cost, manifest_sha):
     pairs = strict_pairs(q.values(), t, boundary="fixed_host_view")
     require(len(pairs) == len(t) == len(q) == 228, "Cost and accuracy identity do not match one-to-one")
     old_heads = unique(read_csv(blobs["accuracy-heads.csv"]), old_key)
-    old_classes = read_csv(blobs["accuracy-classes.csv"])
-    old_classes = unique(old_classes, lambda r: (*old_key(r), int(r["class_id"])))
+    old_classes = unique((row for row in read_csv(blobs["accuracy-classes.csv"]) if row["view"] in VIEWS),
+                         lambda r: (*old_key(r), int(r["class_id"])))
     combined, counts = [], []
     published = unique(read_csv(cost["matched-heads.csv"]),
                        lambda r: (r["scene"], int(r["seed"]), int(r["factor"]), r["variant"], r["band"], r["head"]))
@@ -177,7 +177,28 @@ def intervention_rows(archive, q, costs, old_heads, cost_digest, manifest_sha):
                 if head == "fused" and mode == original_mode:
                     block_scope[key] = parsed["blocks"]
     require(len(output) == len(original) == 2052 and decisions == 56, "Frozen intervention decision totals differ")
+    validate_intervention_classes(archive["class-pairs.csv"], output)
     return output, group_head_pairs(output), block_scope
+
+
+def validate_intervention_classes(data, heads):
+    key = lambda row: (*text_key(row), row["head"], row["condition"])
+    expected = unique(heads, key)
+    classes = unique(read_csv(data), lambda row: (*key(row), int(row["class_id"])))
+    require(len(classes) == 31806, "Intervention class panels are incomplete")
+    totals = Counter()
+    for token, row in classes.items():
+        head = expected[token[:-1]]
+        class_id = token[-1]
+        check_link(row, head, ("device","step","scope","original_condition","capture_sha256"))
+        n, correct, old = (int(row[field]) for field in ("denominator","correct","original_correct"))
+        require(1 <= class_id <= (9 if row["scene"] == "xuzhou" else 22) and
+                0 <= correct <= n <= 5 and 0 <= old <= n and correct-old == int(row["delta_correct"]),
+                "Intervention class integers disagree with their released support")
+        for field, value in (("n",n),("correct",correct),("original_correct",old)):
+            totals[token[:-1],field] += value
+    require(all(totals[token,field] == head[field] for token,head in expected.items()
+                for field in ("n","correct","original_correct")), "Class and head intervention totals differ")
 
 
 def geometry_rows(archive, q, block_scope):
@@ -307,11 +328,12 @@ def publish(root, manifest_sha, sources, out, producer):
     }
     for name, rows in outputs.items():
         table(out/name, rows, list(rows[0]))
-    for name in ("mode-costs.csv", "paired-classes.csv"):
+    for name in ("costs.csv", "mode-costs.csv", "paired-classes.csv"):
         (out / ("scale100-cost-" + name)).write_bytes(inputs["cost"][name])
     for name in ("class-pairs.csv", "scale-contributions.csv", "historical-training-arm-reference.csv"):
         (out / ("scale100-condition-" + name)).write_bytes(inputs["conditions"][name])
     (out / "scale100-radius-equivalence.json").write_text(json.dumps(geometry, sort_keys=True, indent=2)+"\n")
+    (out / "scale100-radius-by-view.json").write_bytes(inputs["geometry"]["radius-evidence.json"])
     result = dict(schema="wp12_wp07_reviewed_archives_v1", baseline=BASELINE, producer=producer,
                   sources={"accuracy":manifest_sha, **{key:entry[1] for key,entry in sources.items()}},
                   original_cases=len(q)//2, same_endpoint_cost_views=len(cost_index),
