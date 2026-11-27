@@ -40,8 +40,14 @@ def draft_from(original, parent):
     rows = [dict(row, id=f"xuzhou/{row['model_seed']}/1/{arm}", arm=arm)
             for row in chosen for arm in FIXED_RADII]
     entry.update(design=FIXED_RADIUS_DESIGN, graph_scale=16, paired_device=PAIRED_DEVICE, original_preflight=parent)
-    entry["views"] = [row for row in entry["views"] if row["factor"] == 1]
-    entry["draft"].update(cases=rows, planned_updates=372)
+    entry["views"] = [{k: v for k, v in row.items()
+                       if k not in ("graphs", "initial_head_loss_equivalence_checks")}
+                      for row in entry["views"] if row["factor"] == 1]
+    entry["counts"] = {key: count for key, count in entry["counts"].items() if key.endswith("/1")}
+    entry.pop("forward_median_seconds", None)
+    entry["draft"] = dict(cases=rows, planned_updates=372, status="NOT_RUN", authorized_for_training=False,
+                          fixed_devval=original["draft"]["fixed_devval"],
+                          checkpoint_selection=original["draft"]["checkpoint_selection"])
     validate_real_draft(entry)
     return entry
 
