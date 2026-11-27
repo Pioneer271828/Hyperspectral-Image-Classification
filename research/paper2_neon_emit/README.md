@@ -5,7 +5,7 @@
 ## 原始依据与产品身份
 
 - **待确认点 NIWO（科罗拉多）**。NASA VITALS 用 EMIT granule `EMIT_L2A_RFL_001_20230625T170814_2317611_005` 与 2023 NIWO 的 NEON 产品示范实测重叠。LXC 直接查询 CMR 得 HTTP 200，固定 `G2736967625-LPCLOUD`。其场景云量为 8%，实际交集有效 QA 待核。NASA 列出三次 NEON 飞行日期 7 月 24 日、8 月 15 日和 8 月 21 日，比该 EMIT 观测晚 29、51、57 日。示范绑定 NEON 产品系列及 tile 名 `NEON_D13_NIWO_DP3_454000_4431000_bidirectional_reflectance.h5`，项目尚缺该 tile 的正式版本、像素飞行线日期和实际几何回执。 [NASA 观测搜索](https://nasa.github.io/VITALS/python/emit_neon/01_Finding_Co-located_NEON_EMIT_Data_NIWO.html) · [NASA 产品示例](https://nasa.github.io/VITALS/python/emit_neon/02_Exploring_NEON_and_EMIT_Reflectance_Data_NIWO.html)
-- **拟合点 TEAK（加州）**。NEON 公共产品 API 列出 TEAK 的 2023-07 和 NIWO 的 2023-08。对 TEAK 站点 WGS84 中心查 CMR，2023-05 至 10 月前有 5 条相交记录。7 月 31 日的 `G27443397410-LPCLOUD` 场景云量 5%，仅作为未来同地复验线索。站点中心命中只是目录条件。拟合只使用 TEAK 的 NEON，两个地点的 2023 年 tile 明细接口均返回 403。现行 NEON 政策为 CC BY 4.0，完整文件取得使用受权账号。 [TEAK 官方站点](https://www.neonscience.org/field-sites/teak) · [NIWO 官方站点](https://www.neonscience.org/field-sites/niwo) · [NEON 数据使用政策](https://www.neonscience.org/usage-policies)
+- **拟合点 TEAK（加州）**。NEON 公共产品 API 列出 TEAK 的 2023-07 和 NIWO 的 2023-08。对 TEAK 站点 WGS84 中心查 CMR，2023-05 至 10 月前有 5 条相交记录。7 月 31 日的 `G2743397410-LPCLOUD` 场景云量 5%，仅作为未来同地复验线索。站点中心命中只是目录条件。拟合只使用 TEAK 的 NEON，两个地点的 2023 年 tile 明细接口均返回 403。现行 NEON 政策为 CC BY 4.0，完整文件取得使用受权账号。 [TEAK 官方站点](https://www.neonscience.org/field-sites/teak) · [NIWO 官方站点](https://www.neonscience.org/field-sites/niwo) · [NEON 数据使用政策](https://www.neonscience.org/usage-policies)
 - **共同观测**。NEON DP3.30006.002 是含 BRDF/地形订正的机载 NIS（JPL AVIRIS-NG）1 m 地表反射率产品，含 426 个波段。EMIT V001 的 ISS 产品原数组为未正射的 285 波段地表反射率，标称 60 m、381–2493 nm，原生 GLT、波段中心/FWHM 与 QA 提供在产品文件中。NASA 产品页说明 EOSDIS 开放使用，下载流程需 Earthdata 账号。准确的入选列、掩膜及单位均须绑定到实际成员。 [NEON 产品](https://data.neonscience.org/data-products/DP3.30006.002) · [EMIT 原始发布](https://doi.org/10.5067/EMIT/EMITL2ARFL.001) · [EMIT 产品指南](https://lpdaac.usgs.gov/documents/1569/EMITL2ARFL_User_Guide_v1.pdf)
 - **共同标签**。拟定 USGS Annual NLCD 2023 的 41/42/43 合为森林，52/71 合为灌丛或草本覆盖，其他类及未释义区域排除。目录的主导地类给出候选语义线索。TEAK 拟用 USGS 公共地类图作为训练参考，NIWO 由托管方在同一 60 m 评价单元上提供独立参考。优先先用原 USGS CC0 参考产品的空间坐标做私下覆盖普查并回传聚合计数。该产品全美共有 8,360 个 30 m 解释样地，单个参考样地不足以确认完整 60 m 足迹。若支持不足，使用经项目授权的独立图像解释多边形覆盖完整足迹，并保留标注来源、年份、解释者与复核批次。 [USGS 类别及使用说明](https://www.usgs.gov/centers/eros/science/annual-nlcd-land-cover-classification) · [USGS 独立参考发布](https://doi.org/10.5066/P13EDMAF)
 
@@ -24,4 +24,5 @@
 ```sh
 PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 \
   python -m unittest discover -s research/paper2_neon_emit -p 'test_adapter.py' -v
+python research/paper2_neon_emit/check_catalog.py <public-json-directory>
 ```
