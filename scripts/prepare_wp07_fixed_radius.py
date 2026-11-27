@@ -70,9 +70,12 @@ def inspect(root, parent, scene, out, code):
     hashes = {arm: state_hash(model) for arm, model in models.items()}
     require(len(set(hashes.values())) == 1, "Two radii failed to share exact pretrained state")
     configs = {arm: model.export_config()["backbone_kwargs"] for arm, model in models.items()}
+    radius_keys = {"graph_radius", "learned_graph_radius"}
     require({arm: cfg["graph_radius"] for arm, cfg in configs.items()} == FIXED_RADII
-            and {k:v for k,v in configs["radius1"].items() if k != "graph_radius"} ==
-                {k:v for k,v in configs["radius2"].items() if k != "graph_radius"},
+            and all(cfg.get("learned_graph_radius", cfg["graph_radius"]) == cfg["graph_radius"]
+                    for cfg in configs.values())
+            and {k:v for k,v in configs["radius1"].items() if k not in radius_keys} ==
+                {k:v for k,v in configs["radius2"].items() if k not in radius_keys},
             "Configuration differs beyond the registered radius")
     val = provider.validation_events(1)
     schedule = [dict(**event, factor=1, profile=None, condition="missing")
