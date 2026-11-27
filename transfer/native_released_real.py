@@ -26,6 +26,8 @@ ENGINEERING_RELEASE = "wp07_native_released_fixture_release_v1"
 
 
 DUTY = "wp07_native_released_duties_v1"
+FIXED_RADIUS_DESIGN = "wp07_xuzhou_scale16_paired_radius_v1"
+FIXED_RADII = {"radius1": 1, "radius2": 2}
 DUTY_COMPARISONS = ((1, "off"), *((factor, arm) for factor in (2, 4) for arm in
                     ("off", "fixed", "mean", "content", "metadata", "joint", "cnn_content", "graph_content", "constant_joint")))
 
@@ -35,6 +37,8 @@ def comparisons(design):
         return PAVIA_COMPARISONS
     if design == DUTY:
         return DUTY_COMPARISONS
+    if design == FIXED_RADIUS_DESIGN:
+        return tuple((1, arm) for arm in FIXED_RADII)
     if design is None:
         return COMPARISONS
     raise ValueError("Unknown released comparison design")
@@ -61,6 +65,13 @@ def registered_case(receipt, case_id, *, engineering):
     if (case_id != f"{scene}/{seed}/{factor}/{arm}" or (factor, arm) not in comparisons(design)
             or seed not in (64, 512, 2048)):
         raise ValueError("Released case is outside its registered design")
+    if design == FIXED_RADIUS_DESIGN:
+        if scene != "xuzhou" or receipt.get("graph_scale") != 16:
+            raise ValueError("The fixed-radius protocol requires the Xuzhou scale-16 release")
+        if not engineering:
+            from transfer.wp07_fixed_radius_registration import validate_real_draft
+
+            validate_real_draft(receipt)
     return case
 
 
@@ -83,7 +94,7 @@ class ReleasedBankValidation:
                 or (self._bank.release.profile == "synthetic") != self.engineering):
             raise ValueError("Approved draft differs from the original bank authority")
         self.classes = self._bank.release.classes
-        self.graph_scale = 50 if self.design == PAVIA_DESIGN else 100
+        self.graph_scale = {PAVIA_DESIGN: 50, FIXED_RADIUS_DESIGN: 16}.get(self.design, 100)
         self._case = deepcopy(case)
         self._views = {(row["role"], row["tile"], row["band"], row["factor"]): deepcopy(row) for row in receipt["views"]}
         self._point_set = deepcopy(receipt["point_set"])
@@ -113,6 +124,12 @@ class ReleasedBankValidation:
 
     @staticmethod
     def model_factory(baseline, arm, seed):
+        if arm in FIXED_RADII:
+            from transfer.multiscale_training import MultiscaleTrial
+
+            model = MultiscaleTrial(graph_multiscale="fixed", graph_radius=FIXED_RADII[arm]).initialize(baseline, seed)
+            model.backbone.adapter.cache_attention = False
+            return model.eval()
         return initialize(baseline, "joint" if arm == "constant_joint" else arm, seed)
 
     def selection_condition(self, actual, spec):
@@ -173,6 +190,12 @@ class RealReleasedRun(ReleasedBankValidation):
         if (approval != expected or expected["route"] not in ("full", "split") or (uuid is not None and (type(uuid) is not str or p4.UUID.fullmatch(uuid) is None))
                 or expected["protocol"] != (p4.CPU if uuid is None else p4.CUDA_FP64_WEIGHT)):
             raise ValueError("Real sparse execution approval does not bind this source, case or budget")
+        if not engineering and receipt.get("design") == FIXED_RADIUS_DESIGN and uuid != receipt["paired_device"]:
+            raise ValueError("Both fixed-radius arms require the preregistered physical GPU")
+        if not engineering and receipt.get("design") == FIXED_RADIUS_DESIGN:
+            from transfer.wp07_fixed_radius_registration import validate_parent
+
+            validate_parent(root, receipt)
         super().__init__(root, receipt, case, intake=intake)
         self.physical_uuid = uuid
         self.route = expected["route"]
