@@ -127,8 +127,12 @@ def qualifier(cap, plan, gpu, code):
         finally:
             layer.forward = original
         counts = Counter(e.name for e in observer.events() if str(e.device_type).endswith("CUDA"))
-        integer_kernels = {name: n for name, n in counts.items() if "igemm" in name and "int8" in name}
-        operations = sum(e.count for e in observer.key_averages() if e.key == "aten::_int_mm")
+        integer_events = [e for e in observer.events() if e.name == "aten::_int_mm"]
+        linked = Counter(kernel.name for event in integer_events for kernel in event.kernels)
+        integer_kernels = {name: n for name, n in linked.items()
+                           if "gemm" in name.lower() and any(marker in name.lower()
+                               for marker in ("int8", "i8i8", "_s8", "i16832", "s16832"))}
+        operations = len(integer_events)
         with torch.no_grad():
             layer_rows = layer_check(layer, one_dnn, [("frozen_gpu_layer", x) for x in captured]
                                      + [("boundary", x) for x in boundary_inputs(one_dnn)])
@@ -151,6 +155,8 @@ def qualifier(cap, plan, gpu, code):
                 cpu_qat_archived_exact=exact_qat, cpu_fp32_archived_exact=exact_fp32,
                 boundary_exact=exact_layer, layer_rows=layer_rows, native_cuda_int_mm_calls=operations,
                 integer_cuda_kernel_calls=sum(integer_kernels.values()), integer_cuda_kernels=integer_kernels,
+                cuda_kernels_linked_to_int_mm=linked,
+                all_gemm_kernel_names={name: n for name, n in counts.items() if "gemm" in name.lower()},
                 qat_cpu_gpu=qat, fp32_cpu_gpu=dense, qat_vs_fp32_cuda=compare(cuda_fp32, cuda_qat),
                 original_guards=plan["guards"], guards_inherited_by_all_pixel_decision_identity=passed,
                 cpu_reference_seconds=cpu_seconds, gpu_review_seconds=monotonic()-begin,

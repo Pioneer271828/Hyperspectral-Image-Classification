@@ -182,14 +182,17 @@ def read_cuda_pointwise_proof(pin, plan, numeric, code):
     proof = json.loads(_read(dict(zip(("path", "sha256"), pin, strict=True))))
     expected = (CUDA_POINTWISE_PROOF, "passed", QAT_PLAN, code["source_hash"],
                 numeric["physical_uuid"], numeric["torch"], numeric["cuda"], numeric["driver"],
-                plan["resident_inputs"]["sha256"], plan["packages"]["qat-first"]["weights"]["sha256"])
+                plan["resident_inputs"]["sha256"], plan["packages"]["qat-first"]["weights"]["sha256"],
+                plan["packages"]["fp32"]["weights"]["sha256"])
     observed = tuple(proof[key] for key in ("schema", "status", "plan_sha256", "source_hash", "uuid",
-                     "torch", "cuda", "driver", "observations_sha256", "qat_weight_sha256"))
+                     "torch", "cuda", "driver", "observations_sha256", "qat_weight_sha256", "fp32_weight_sha256"))
     if (observed != expected or proof["cpu_qat_archived_exact"] is not True
             or proof["cpu_fp32_archived_exact"] is not True or proof["boundary_exact"] is not True
+            or proof["guards_inherited_by_all_pixel_decision_identity"] is not True
             or proof["native_cuda_int_mm_calls"] != 5 or proof["integer_cuda_kernel_calls"] != 5
             or set(proof["qat_cpu_gpu"]) != set(HEADS) or set(proof["fp32_cpu_gpu"]) != set(HEADS)
             or not all(row["tolerance_violations"] == row["argmax_changed"] == 0
+                       and row["pixels"] == 3920 and row["probabilities"] == 35280
                        for name in ("qat_cpu_gpu", "fp32_cpu_gpu") for row in proof[name].values())):
         raise ValueError("CUDA pointwise proof does not qualify this executable, device and frozen capsule")
     return pin[1]
