@@ -83,6 +83,13 @@ class GraphAuxiliaryTests(unittest.TestCase):
             overlap["paviaU"]["val_"+field] = overlap["paviaU"]["train_"+field]
         with self.assertRaisesRegex(ValueError,"overlap"):
             validate_items(overlap,("train","val"))
+        absent = deepcopy(data)
+        scene = absent["paviaU"]
+        missing = scene["val_samples_gt"]==1
+        for field in ("samples_gt","gt_onehot","label_mask"):
+            scene["val_"+field][missing] = 0
+        with self.assertRaisesRegex(ValueError,"every registered class"):
+            validate_items(absent,("train","val"))
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             release = directory/"release.json"

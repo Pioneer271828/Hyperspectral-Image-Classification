@@ -111,7 +111,10 @@ def validate_items(items, roles):
                     or not torch.all((mask==0)|(mask==1))):
                 raise ValueError("Released role labels/masks overlap or are inconsistent")
             used |= active
-            rosters[scene][role] = torch.bincount(y[active].to(torch.int64),minlength=c+1)[1:].tolist()
+            support = torch.bincount(y[active].to(torch.int64),minlength=c+1)[1:].tolist()
+            if not all(support):
+                raise ValueError("The original train/selection readout requires every registered class")
+            rosters[scene][role] = support
     return rosters
 
 
