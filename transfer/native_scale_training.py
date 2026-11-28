@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from contextlib import nullcontext
+from functools import partial
 from itertools import product
 import io
 import random
@@ -89,15 +90,31 @@ def contract(classes, seed, arm, producer, *, mode="mixture", numeric=None):
 
 @torch.no_grad()
 def evaluate_validation(model, events, step, materialize, forward_view, *, released=None,
-                        detailed=False, observe=None):
+                        detailed=False, observe=None, calibration=False):
     """Evaluate the registered views, preserving the evidence for unlabeled blocks."""
-    model.eval()
     rows = []
+    totals = None
+    if calibration:
+        from transfer import native_development_calibration as capture, native_released_training
+        from transfer.native_released_real import RealReleasedRun
+
+        if released is not native_released_training and (
+            type(released) is not RealReleasedRun or released.development_calibration != capture.PROTOCOL
+        ):
+            raise ValueError("Calibration requires a separately approved released devval provider")
+        totals = capture.Calibration(events)
+    model.eval()
     for event in events:
         actual, labels, targets = materialize(event)
+        if totals is not None:
+            totals.verify_next(event, actual, targets)
         output, graph, condition = forward_view(actual, "devval", event["condition"])
-        observed = (metrics(output, actual, labels, targets, detailed=detailed) if released is None else
-                    released.scores(output, targets, detailed=detailed))
+        if totals is None:
+            observed = (metrics(output, actual, labels, targets, detailed=detailed) if released is None else
+                        released.scores(output, targets, detailed=detailed))
+        else:
+            observed = released.scores(output, targets, detailed=detailed,
+                                       observe_probabilities=partial(totals.observe, event["band"], targets))
         row = dict(**event, observation=actual.receipt["observation"], labels=array_hash(labels),
                    condition_key=None if condition is None else condition.source_key,
                    area=int(targets.area.sum()), heads=head_hashes(output, actual), graph=graph, scores=observed)
@@ -105,6 +122,8 @@ def evaluate_validation(model, events, step, materialize, forward_view, *, relea
             row["released"] = targets.summary()
             if hasattr(released, "stage_evidence"):
                 row.update(released.stage_evidence(actual))
+        if totals is not None:
+            totals.record_view(event, row)
         rows.append(row)
         if observe is not None:
             observe(event, actual, output, targets)
@@ -112,7 +131,10 @@ def evaluate_validation(model, events, step, materialize, forward_view, *, relea
     if denominator <= 0:
         raise ValueError("Validation requires at least one labeled point across its registered views")
     numerator = sum(row["scores"]["fused"]["nll_sum"] for row in rows)
-    return dict(step=step, fused_nll=numerator/denominator, rows=rows)
+    value = dict(step=step, fused_nll=numerator/denominator, rows=rows)
+    if totals is not None:
+        value["calibration"] = totals.finish(step)
+    return value
 
 
 def validate_adam(optimizer, saved, cursor):
@@ -185,6 +207,9 @@ class Run:
             expected = self._region_action.recovery_contract(
                 clean["classes"], clean["seed"], clean["arm"], clean["factor"], producer,
                 clean["region_operation"], numeric)
+        elif released is not None and released is native_released_training and "development_calibration" in clean:
+            expected = released.contract(clean["classes"], clean["seed"], clean["arm"], clean["factor"],
+                                         producer, numeric=numeric, calibration=True)
         else:
             expected = (contract(clean["classes"],clean["seed"],clean["arm"],producer,
                                  mode=clean["supervision"],numeric=numeric) if released is None else
@@ -271,7 +296,7 @@ class Run:
         started = perf_counter()
         value = evaluate_validation(self.model, self._contract["validation"], step,
             lambda event: self._materialize(self._val, event), self._forward, released=self._released,
-            detailed=detailed, observe=observe)
+            detailed=detailed, observe=observe, calibration="development_calibration" in self._contract)
         self.timing["validation_seconds"] += perf_counter()-started
         return value
 
@@ -356,6 +381,11 @@ class Run:
             self._released.validate_history(self._contract, packet)
         elif self.execution is not None:
             self.execution.validate_history(self._contract,packet,cursor)
+        if "development_calibration" in self._contract:
+            from transfer.native_development_calibration import verify
+
+            for completed in packet["validation"]:
+                verify(completed, self._contract["validation"])
         selected = min(packet["validation"],key=lambda x:x["fused_nll"])
         if any(packet["selected"][key]!=selected[key] for key in ("step","fused_nll")):
             raise ValueError("Native checkpoint selection differs")

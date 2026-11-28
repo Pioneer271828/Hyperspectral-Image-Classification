@@ -5,6 +5,7 @@ import numpy as np
 
 from model.research_config import digest
 from transfer import native_released_points as points, native_scale_training as training
+from transfer.native_development_calibration import PROTOCOL as CALIBRATION
 from transfer.development_bank_training import _initial
 from transfer.development_blocks import array_hash
 from transfer.native_scale_fixture import BANDS, Fixture, registration
@@ -54,7 +55,7 @@ def _evidence(actual, labels, released):
             "statistics": receipt["source"]["statistics"]}
 
 
-def contract(classes, seed, arm, factor, producer, *, numeric=None):
+def contract(classes, seed, arm, factor, producer, *, numeric=None, calibration=False):
     if seed not in training.SEEDS or (factor, arm) not in PAVIA_COMPARISONS or not producer:
         raise ValueError("Unknown released point experimental cell")
     train, val = (Fixture(classes, role) for role in ("devtrain", "devval"))
@@ -70,7 +71,7 @@ def contract(classes, seed, arm, factor, producer, *, numeric=None):
             roster[_key(role, event)] = _evidence(*materialize(fixture, event, producer))
     base = training.baseline(classes, seed)
     model = initialize(base, arm, seed + 7321)
-    return dict(format=FORMAT, producer=producer, classes=classes, seed=seed, arm=arm, factor=factor,
+    registered = dict(format=FORMAT, producer=producer, classes=classes, seed=seed, arm=arm, factor=factor,
                 supervision=points.MODE, objective=points.LOSS.copy(), training=schedule, validation=evaluate,
                 steps=STEPS, prefix=PREFIX, events=EVENTS.copy(), learning_rate=0.0001, module_seed=seed+7321,
                 rng_seed=seed+15000, edge=EDGE_POLICY, selection="first_min_released_point_fused_nll",
@@ -78,6 +79,9 @@ def contract(classes, seed, arm, factor, producer, *, numeric=None):
                 inputs=roster, fixture=registration(classes), initialization=_initial(model,base),
                 parameters=sum(p.numel() for p in model.parameters()), numeric=numeric,
                 raw_gt_loaded=False, query_accessed=False, real_updates=0)
+    if calibration:
+        registered["development_calibration"] = CALIBRATION
+    return registered
 
 
 def validate_observation(spec, actual, labels, released, event):
