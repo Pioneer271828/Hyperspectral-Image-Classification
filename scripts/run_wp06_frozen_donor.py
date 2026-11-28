@@ -148,7 +148,7 @@ def xuzhou(project, preflight, sources, seeds):
                 and packet["registration"] == digest(spec)
                 and step == resume["selected"] == sources["selected"], "Wrong scale-16 frozen case")
         model = validation.model_factory(validation.baseline(seed), "radius1", spec["module_seed"])
-        model.load_state_dict(packet["selected"]["model"], strict=True)
+        model.load_state_dict(packet["selected"]["state"], strict=True)
         require(state_hash(model) == resume["state"], "Original scale-16 selected state differs")
         models[seed] = model.eval().requires_grad_(False), dict(checkpoint=resume["checkpoint"]["sha256"],
                                                               step=step, state=resume["state"])
