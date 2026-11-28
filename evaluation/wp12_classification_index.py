@@ -12,7 +12,6 @@ import sys
 from tempfile import TemporaryDirectory
 
 from evaluation import wp12_classification_review as joint
-from evaluation import wp12_p4_long_archive as p4_long
 from evaluation import wp12_release_results as legacy
 from evaluation.classification_metrics import class_order, metrics_from_confusion
 from model.research_config import digest
@@ -346,6 +345,8 @@ def added_evidence(receipts):
 
 
 def p4_fitting(archive):
+    from evaluation import wp12_p4_long_archive as p4_long
+
     audits, original, audit_pins = p4_long.load(archive)
     axis = list(range(1, 23))
     roster, rows, bands = {}, [], {}
