@@ -82,10 +82,9 @@ def choose_roles(rows, classes, protocol):
         for group in combinations(range(len(parent_ids)), size):
             heldout = hist[list(group)].sum(0)
             n = int(heldout.sum())
-            if (heldout.min() >= 1 and heldout.max() <= 3
-                    and len(all_points) - n >= protocol["calibration_count"]):
+            if heldout.max() <= 3 and len(all_points) - n >= protocol["calibration_count"]:
                 parent = tuple(parent_ids[i] for i in group)
-                feasible.append((abs(n-18), int(np.abs(heldout-2).sum()), parent))
+                feasible.append((-int(np.count_nonzero(heldout)), abs(n-18), int(np.abs(heldout-2).sum()), parent))
     if not feasible:
         raise ValueError("Original released parents cannot supply the predeclared disjoint known subsets")
     parents = min(feasible)[-1]
@@ -158,6 +157,8 @@ def known_metrics(scores, predictions, truth, classes, threshold):
                 known_false_rejection_rate=float(rejected.mean()),
                 osstar=float(np.mean(recalls)) if None not in recalls else None,
                 known_macro_f1=float(np.mean(f1)) if None not in f1 else None,
+                supported_class_osstar=float(np.mean([value for value in recalls if value is not None])),
+                supported_class_macro_f1=float(np.mean([value for value in f1 if value is not None])),
                 worst_classes=[r["label"] for r in per_class if r["recall"]==min(v for v in recalls if v is not None)],
                 per_class=per_class,confusion=confusion.tolist(),
                 unknown_count=unknown["unknown_count"],unknown_recall=None,hos=None,auroc=unknown["auroc"],
