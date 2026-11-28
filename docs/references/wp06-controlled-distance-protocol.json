@@ -1,0 +1,90 @@
+{
+  "schema": "wp06_controlled_distance_v1",
+  "shared_base": "6bf262b7585fa0101f855749a3281450c3d3a73e",
+  "plans": [
+    "主计划 §16.3",
+    "实施计划 §19.7"
+  ],
+  "prior_issues": [
+    355,
+    445,
+    449
+  ],
+  "prior_accepted": {
+    "native_pathways": "1567028a5fbb161f006777c6c38e415115867dba",
+    "first_reach": "dcd1001d3a8204513358ef92b44979f7d4a895f2"
+  },
+  "seeds": [
+    64,
+    512,
+    2048
+  ],
+  "arms": [
+    "one_hop",
+    "two_hop",
+    "four_hop_local",
+    "four_hop_one_relay",
+    "four_hop_two_relays"
+  ],
+  "source_region": 15,
+  "target_region": 0,
+  "region_sides": [
+    4,
+    4
+  ],
+  "pixels_per_region_edge": 6,
+  "raw_bands": 8,
+  "training": {
+    "paired_updates_per_arm": 64,
+    "learning_rate": 0.002,
+    "optimizer": "Adam defaults except learning rate",
+    "loss": "mean of target-pixel cross entropy on fused, graph and cnn; both labels each step",
+    "readout": "target center pixel [2,2], logit 1 minus logit 0 for directional diagnostics",
+    "model": "original MultiDatasetVCASAHGCN static graph, frozen BatchNorm statistics with trainable affine, no optional interaction/router; latent_channels=16 and adapter_embed_dim=16 for every arm",
+    "end_state": "last fixed step, no tuning or selection",
+    "fit_stream": 25393,
+    "confirmation_stream": 78751,
+    "confirmation_pairs": 12
+  },
+  "causal_controls": {
+    "source_swap": "swap the two signed source spectra within each held-out nuisance pair and keep original labels",
+    "erased_source": "source amplitude zero, same targets and pair denominators",
+    "closure": "same fitted remote model re-evaluated with original stage-2 local support",
+    "short_control": "same physical source at one graph hop",
+    "independent_oracle": "binary matrix product of stage supports and original directed-hop reach independent of image or labels",
+    "normalization": "frozen BatchNorm plus separate GroupNorm-only CNN control, freeze spatial moments at unswapped input",
+    "pooling": "explicit raw global-mean leakage positive control; production Q uses disjoint hard regions with target-only readout"
+  },
+  "criteria": {
+    "nuisance_and_labels_equal_across_arms": true,
+    "matched_support_counts_degrees_and_weights": true,
+    "exact_target_one_hop_indices_two_vs_four": true,
+    "active_relays": [
+      2,
+      1,
+      0
+    ],
+    "graph_recovery_min_correct_of_24": 22,
+    "graph_source_swap_max_correct_of_24": 2,
+    "closed_and_erased_accuracy_correct_of_24": 12,
+    "inactive_source_abs_jacobian_max": 1e-8,
+    "active_source_median_abs_jacobian_min": 0.0001,
+    "central_difference_epsilon": 0.01,
+    "central_difference_atol": 0.003,
+    "central_difference_rtol": 0.01,
+    "normalization_frozen_target_atol": 0.000001,
+    "expected_two_vs_one_relay_performance_advantage": "no sign or superiority predefined; separately report effect and variability",
+    "no_real_updates": true
+  },
+  "reference": {
+    "paper": "https://arxiv.org/html/2111.14522v4#S2.SS2",
+    "original_audit": "docs/references/wp06-controlled-signal-review.json",
+    "author_code": "https://github.com/jctops/understanding-oversquashing/tree/c14e91d31ec5e9ff2dc13d90ef61b9dc2bdce829",
+    "license": "MIT at the fixed author commit, per original WP06 audit; no external implementation or dependencies imported",
+    "reuse": [
+      "model/VCASAHGCN.py",
+      "evaluation/controlled_signal.py",
+      "evaluation/controlled_signal_learning.py"
+    ]
+  }
+}
