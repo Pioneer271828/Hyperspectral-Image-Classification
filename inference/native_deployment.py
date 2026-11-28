@@ -85,9 +85,10 @@ class RecoverableLightFailure(RuntimeError):
 
 
 class RouteFailure(RuntimeError):
-    def __init__(self,key,stats):
+    def __init__(self,key,stats,*,route_reason=None):
         super().__init__(f"Required full deployment path failed for {key}")
         self.stats=dict(stats)
+        self.route_reason=route_reason
 
 
 def uninstrumented(model):
@@ -354,7 +355,7 @@ class Runtime:
                     p=self._full(request,stats,graph_clock)
                 except Exception as error:
                     self.sync()
-                    raise RouteFailure(request.key,dict(stats,failed_elapsed_ms=clock_ms(started))) from error
+                    raise RouteFailure(request.key,dict(stats,failed_elapsed_ms=clock_ms(started)),route_reason=reason) from error
             routes.append(dict(key=request.key,route=route,reason=reason,score=score))
             probability.append(p)
         if outer is not None:

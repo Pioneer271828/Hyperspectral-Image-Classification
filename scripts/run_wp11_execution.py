@@ -40,6 +40,11 @@ def main(argv=None):
             or (gpu is None and torch.cuda.is_available())):
         raise ValueError("Clean expected Linux checkout and explicit CPU/CUDA scope required")
     out = external_directory(args.out)
+    if args.command == "deploy-stream":
+        from evaluation.wp11_online_fixture import run
+
+        run(args, code, out)
+        return
     if args.command in ("deploy", "export-precision", "deploy-precision"):
         frozen_deployment(args, code, out)
         return
@@ -58,6 +63,11 @@ def main(argv=None):
 
 
 def frozen_commands(commands):
+    stream = commands.add_parser("deploy-stream", help="Run the synthetic-only causal WP11 fixture")
+    stream.add_argument("--engineering-fixture", action="store_true", required=True)
+    stream.add_argument("--heavy-budget", type=int, required=True)
+    stream.add_argument("--retry-interrupted", action="store_true")
+    stream.add_argument("--out", type=Path, required=True)
     deploy = commands.add_parser("deploy", help="Deploy the frozen WP11 development capsule")
     deploy.add_argument("--mode", choices=("full", "light"), default="full")
     export = commands.add_parser("export-precision", help="Copy a protected original WP10 precision release")
