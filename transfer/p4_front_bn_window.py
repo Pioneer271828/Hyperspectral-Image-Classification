@@ -67,7 +67,9 @@ def window(item, scope, reg):
     fit_plan, _ = guarded.bind_inputs(reg, plan, geometry)
     expected = {'schema': SCHEMA, 'scene': guarded.SCENE, 'synthetic': scope['synthetic'],
                 'role': 'independent_development', 'shape': plan['shape'], 'parent_plan_hash': plan['plan_hash'],
-                'training_roles_hash': fit_plan['plan_hash'], 'assessment_step': 120}
+                'training_roles_hash': fit_plan['plan_hash'], 'assessment_step': 120,
+                'source_image_sha256': reg['pins'][reg['image']],
+                'band_axis_sha256': reg['coverage']['source_metadata_sha256']}
     require(manifest.keys() == expected.keys() | {'minimum_gap', 'history', 'labels_sha256', 'blocks'}
             and all(manifest[key] == value for key, value in expected.items())
             and type(manifest['synthetic']) is bool and is_sha(manifest['labels_sha256'])
@@ -109,7 +111,8 @@ def window(item, scope, reg):
 
     stats = read_pinned(Path(reg['statistics']), reg['pins'][reg['statistics']])
     bands = read_band_metadata(guarded.SCENE, len(stats['minimum']))
-    require(stats.get('fit_role') == 'devtrain' and stats.get('development_roles_hash') == fit_plan['plan_hash'],
+    require(bands.fingerprint == manifest['band_axis_sha256'] and stats.get('fit_role') == 'devtrain'
+            and stats.get('development_roles_hash') == fit_plan['plan_hash'],
             'Independent preprocessing requires the original devtrain statistics')
     scene = Scene(guarded.SCENE, None, {**fit_plan, 'tiles': tiles}, bands, CLASSES, stats)
     conditions = {name: scope['observation_diagnostics'][name] for name in VIEWS}
@@ -119,6 +122,7 @@ def window(item, scope, reg):
     evidence = {'block_footprints_sha256': digest(parent_boxes), 'historical_footprints_sha256': history_pin['sha256'],
                 'protected_parent_count': len(forbidden), 'minimum_gap': gap,
                 'blocks': len(tiles), 'preprocessing_sha256': digest(preprocessing),
+                'source_image_sha256': manifest['source_image_sha256'], 'band_axis_sha256': bands.fingerprint,
                 'devtrain_statistics_sha256': stats['statistics_hash'],
                 'view_band_ids': {name: row['sampling']['selected_band_ids'] for name, row in conditions.items()}}
     return manifest, scene, conditions, evidence

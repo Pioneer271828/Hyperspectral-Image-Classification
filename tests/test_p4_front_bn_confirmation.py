@@ -8,7 +8,9 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 import torch
+from scipy.io import loadmat
 
+from loadData.dataset_registry import DATASETS
 from research_runtime import code_snapshot, hash_file, write_json
 from test_p4_three_arm_fit import fitting_schema, isolated_worker, setup
 from transfer import p4_front_bn as bn, p4_front_bn_confirmation as confirm, p4_front_bn_window as window
@@ -30,12 +32,12 @@ def published_window(root, reg):
     write_json(history, {'schema': window.HISTORY, 'scene': 'whu-honghu', 'inventory_complete': True,
                          'parent_plan_hash': plan['plan_hash'], 'footprints': {use: [] for use in window.USES}})
     blocks, pixels = [], []
-    rng = np.random.default_rng(84)
+    source_variable = DATASETS['whu-honghu'][1]
+    cube = loadmat(reg['image'], variable_names=[source_variable])[source_variable]
     for i, box in enumerate(reversed(unused)):
         y0, y1, x0, x1 = box
-        shape = y1 - y0, x1 - x0
         path = root / f'block-{i}.npy'
-        np.save(path, rng.normal(size=(*shape, 12)).astype('float32'))
+        np.save(path, np.asarray(cube[y0:y1, x0:x1], dtype=np.float32))
         blocks.append({'role': 'independent_development', 'parent_box': box, 'box': box, 'crop': link(path)})
         yy, xx = np.mgrid[y0:y1, x0:x1]
         pixels.extend((yy * plan['shape'][1] + xx).ravel()[:550].tolist())
@@ -46,7 +48,9 @@ def published_window(root, reg):
     manifest = {'schema': window.SCHEMA, 'scene': 'whu-honghu', 'synthetic': True, 'assessment_step': 120,
                 'role': labels['role'], 'shape': plan['shape'], 'parent_plan_hash': plan['plan_hash'],
                 'training_roles_hash': geometry['development_roles_hash'], 'minimum_gap': plan['gap'],
-                'history': link(history), 'labels_sha256': hash_file(labels_path), 'blocks': blocks}
+                'history': link(history), 'labels_sha256': hash_file(labels_path), 'blocks': blocks,
+                'source_image_sha256': reg['pins'][reg['image']],
+                'band_axis_sha256': reg['coverage']['source_metadata_sha256']}
     manifest_path = root / 'manifest.json'
     write_json(manifest_path, manifest)
     return manifest_path, labels_path
@@ -117,10 +121,12 @@ def test_six_accepted_terminal_states_score_one_independent_roster(tmp_path):
         assert not incomplete.exists()
 
         manifest_record = campaign.read(manifest)
+        sealed = next(tile['box'] for tile in campaign.read(Path(reg['plan']))['tiles'] if tile['partition'] == 'test')
         for name, edit, reason in (
                 ('mixed', lambda body: body['blocks'][0].update(role='devval'), 'cannot mix'),
-                ('exposed', lambda body: body['blocks'][0].update(parent_box=campaign.read(Path(reg['plan']))['tiles'][0]['box']),
-                 'protected spatial footprint')):
+                ('exposed', lambda body: body['blocks'][0].update(parent_box=sealed, box=sealed),
+                 'protected spatial footprint'),
+                ('source', lambda body: body.update(source_image_sha256='0' * 64), 'development role and buffer')):
             changed = tmp_path / f'{name}.json'
             modified = campaign.read(manifest)
             edit(modified)
