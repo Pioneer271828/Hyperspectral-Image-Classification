@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 
@@ -27,6 +26,23 @@ class FusionContractTests(TestCase):
         with self.assertRaisesRegex(ValueError, "tensor aliases"):
             compact_terminal_for_audit(model, q, a, (5, 6), DROP, depgraph=None)
         self.assertIs(model.cnn_heads["probe3"].weight, shared)
+
+    def test_distinct_parameters_with_aliased_storage_are_refused(self):
+        import torch
+        model, _, q, a = fixture("batch_norm")
+        shared = model.heads["probe3"].weight
+        alias = torch.nn.Parameter(shared.detach())
+        self.assertIsNot(alias, shared)
+        model.cnn_heads["probe3"].weight = alias
+        with self.assertRaisesRegex(ValueError, "tensor aliases"):
+            compact_terminal_for_audit(model, q, a, (5, 6), DROP, depgraph=None)
+        self.assertIs(model.cnn_heads["probe3"].weight, alias)
+
+    def test_nonstock_normalizer_configuration_refused(self):
+        model, _, q, a = fixture("batch_norm")
+        model.backbone.CNN_Branch[1].norm.norm.eps = .02
+        with self.assertRaisesRegex(ValueError, "Non-stock normalization"):
+            compact_terminal_for_audit(model, q, a, (5, 6), DROP, depgraph=None)
 
     def test_missing_author_source_refused(self):
         with TemporaryDirectory() as root:

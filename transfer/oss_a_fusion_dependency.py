@@ -56,7 +56,8 @@ def _validate(model, removed):
             or model.backbone.graph_router is not None
             or type(model.backbone.HGNN_Branch) is not SharedHGCN
             or type(model.get_submodule(GRAPH)) is not HGNN_conv
-            or type(model.get_submodule(CNN)) is not DatasetAwareSSConv or model.training):
+            or type(model.get_submodule(CNN)) is not DatasetAwareSSConv
+            or any(layer.training for layer in model.modules())):
         raise ValueError("Stock evaluated G4 with a fixed graph and stock late fusion is required")
     domains = tuple(model.heads)
     if (not domains or any(tuple(getattr(model, family)) != domains for family in FAMILIES)
@@ -69,8 +70,9 @@ def _validate(model, removed):
             or cnn.point_conv.bias is not None or cnn.depth_conv.bias is None
             or graph.weight.shape != (128, 64) or graph.bias is None or graph.bias.shape != (64,)):
         raise ValueError("Unexpected original late-channel geometry")
-    names = [id(p) for _, p in model.named_parameters(remove_duplicate=False)]
-    if len(set(names)) != len(names):
+    tensors = [value for value in model.state_dict().values() if value.numel()]
+    storage = {(value.device, value.untyped_storage().data_ptr()) for value in tensors}
+    if len(storage) != len(tensors):
         raise ValueError("Separately registered tensor aliases require a dedicated joint mapping")
     if (not removed or any(type(index) is not int or not 0 <= index < 64 for index in removed)
             or len(set(removed)) != len(removed) or len(removed) == 64):
@@ -109,6 +111,13 @@ def _copy_for_witness(model):
         copy = _WitnessModel(config["class_counts"], **config["backbone_kwargs"])
         copy.backbone = _WidthAwareBackbone(**config["backbone_kwargs"])
     copy.to(next(model.parameters())).eval()
+    original = dict(model.named_modules())
+    for name, layer in copy.named_modules():
+        if isinstance(layer, (nn.BatchNorm1d, nn.BatchNorm2d, nn.GroupNorm, nn.LayerNorm)):
+            if type(layer) is not type(original[name]) or layer.extra_repr() != original[name].extra_repr():
+                raise ValueError(f"Non-stock normalization settings require separate review: {name}")
+    for name, param in copy.named_parameters():
+        param.requires_grad_(model.get_parameter(name).requires_grad)
     copy.load_state_dict(model.state_dict(), strict=True)
     return copy
 
