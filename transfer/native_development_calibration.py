@@ -1,6 +1,7 @@
 """Bounded sufficient statistics for the registered sparse devval views."""
 
 from itertools import pairwise
+from hashlib import sha256
 
 import numpy as np
 
@@ -27,6 +28,10 @@ def _identity(row):
 def _view_digest(event, row):
     return digest((_identity(event), row["observation"], row["labels"],
                    tuple(row["released"][key] for key in ("source", "point_set", "mapping"))))
+
+
+def _update_roster(stream, event, row):
+    stream.update(bytes.fromhex(_view_digest(event, row)))
 
 
 class HeadTotals:
@@ -112,16 +117,16 @@ class Calibration:
     def observe(self, band, target, name, probabilities, score):
         if band not in self._totals:
             self._totals[band] = {name: HeadTotals(target.histogram.shape[1]) for name in HEADS}
-            self._views[band] = []
+            self._views[band] = sha256()
         self._totals[band][name].add(probabilities, target.histogram, score)
 
     def record_view(self, event, row):
-        self._views[event["band"]].append(_view_digest(event, row))
+        _update_roster(self._views[event["band"]], event, row)
         self._cursor += 1
 
     def finish(self, step):
         _require(self._cursor == len(self._ordered), "Incomplete registered calibration event")
-        panels = {band: dict(roster=digest(self._views[band]),
+        panels = {band: dict(roster=self._views[band].hexdigest(),
                              heads={name: totals.snapshot() for name, totals in heads.items()})
                   for band, heads in self._totals.items()}
         value = dict(protocol=PROTOCOL, role="devval", step=step, panels=panels)
@@ -145,8 +150,11 @@ def verify(completed, expected):
     _require(groups.keys() == value["panels"].keys(), "Recovered calibration bands differ")
     for band, view_rows in groups.items():
         panel = value["panels"][band]
-        _require(panel["roster"] == digest([_view_digest(event, row) for event, row in view_rows])
-                 and set(panel["heads"]) == set(HEADS), "Recovered calibration roster or heads differ")
+        roster = sha256()
+        for event, row in view_rows:
+            _update_roster(roster, event, row)
+        _require(panel["roster"] == roster.hexdigest() and set(panel["heads"]) == set(HEADS),
+                 "Recovered calibration roster or heads differ")
         for head, totals in panel["heads"].items():
             legacy = [row["scores"][head] for _, row in view_rows]
             _require(totals["n"] == sum(r["count"] for r in legacy)

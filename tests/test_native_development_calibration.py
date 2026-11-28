@@ -53,6 +53,10 @@ class DevelopmentCalibrationTests(unittest.TestCase):
         calibration.verify(rich, spec["validation"])
         differences = calibration.paired_deltas(rich["calibration"], rich["calibration"], "full")
         self.assertEqual(differences["fused"]["brier_delta"], 0.)
+        control = sparse.contract(9, 64, "mean", 4, spec["producer"], calibration=True)
+        comparison = training.Run(**_options(control)).evaluate(0)
+        paired = calibration.paired_deltas(comparison["calibration"], rich["calibration"], "full")
+        self.assertTrue(any(value["brier_delta"] != 0. for value in paired.values()))
         self.assertGreater(len({rich["calibration"]["panels"]["full"]["heads"][h]["brier_sum"] for h in HEADS}), 1)
         for (band, head), predictions in expected.items():
             observed = rich["calibration"]["panels"][band]["heads"][head]
@@ -98,6 +102,10 @@ class DevelopmentCalibrationTests(unittest.TestCase):
         self.check_scalar(holder.snapshot(), points, 10)
         self.assertEqual(holder.snapshot()["by_class"]["high_confidence_errors"][1], 3)
         self.assertEqual(holder.snapshot()["by_bin"]["n"], [0, 2, 0, 0, 0, 0, 0, 0, 2, 2])
+        low = calibration.HeadTotals(11)
+        low.add(np.full((1, 11), 1 / 11), np.eye(11, dtype=np.int64)[:1], {"count": 1, "nll_sum": log(11)})
+        self.check_scalar(low.snapshot(), [(1, [1 / 11] * 11)], 11)
+        self.assertEqual(low.snapshot()["by_bin"]["n"][0], 1)
         with self.assertRaisesRegex(ValueError, "normalized probabilities"):
             holder.add(np.zeros_like(probability_rows), hist, {"count": 6, "nll_sum": nll})
 
