@@ -279,6 +279,22 @@ class Pipeline:
             assert not out.exists()
         self.deny('missing-independent-admission',
             lambda: execute(self.cases[0]['registration'], probes / 'untrusted'), 'operator-approved')
+        key = original['frames'][0]['observation']
+        path = probes / 'narrow-window.npz'
+        with np.load(original['observations'][key]['path'], allow_pickle=False) as data:
+            np.savez(path, spectral=data['spectral'][:-1], coordinates=data['coordinates'][:-1],
+                     wavelengths_nm=data['wavelengths_nm'])
+        observations = dict(original['observations'], **{key: _pin(path)})
+        narrowed = _json_new(probes / 'narrow-admission.json',
+                            dict(_read(self.admission), observations=observations))
+        narrowed_reg = _json_new(probes / 'narrow-registration.json',
+                                 dict(original, observations=observations, provenance=narrowed))
+        narrow_out = probes / 'narrow-output'
+        with patch('transfer.online_tta_run.predict', side_effect=AssertionError('invalid window reached prediction')):
+            self.deny('admitted-window-geometry',
+                      lambda: execute(narrowed_reg, narrow_out, admission=narrowed), 'Observation geometry differs')
+        assert not list(narrow_out.glob('frame-*'))
+        assert not (narrow_out / '.pending-000001' / 'prediction.npz').exists()
         fabricated = _json_new(probes / 'self-declared-real.json', dict(kind='registered_development', origin_hash='f' * 64))
         reg = _json_new(probes / 'forged.json', dict(original, provenance=fabricated))
         self.deny('self-declared-real', lambda: StreamRegistration(reg), 'Unsupported source provenance')

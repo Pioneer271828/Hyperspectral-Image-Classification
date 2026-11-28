@@ -21,10 +21,6 @@ from transfer.online_tta_stream import (ORDERS, StreamRegistration, fields_are, 
 def _packet(reg, frame, path, hashes):
     probs = read_predictions(path)
     inputs = reg.observation(frame['observation'])[0]
-    if reg.admission is not None:
-        r0, r1, c0, c1 = reg.admission['windows'][frame['observation']]['box']
-        if inputs.shape[:2] != (r1 - r0, c1 - c0):
-            raise ValueError('Observation geometry differs from admitted development window')
     validate_predictions(probs, inputs.shape[0] * inputs.shape[1], len(reg.value['class_ids']))
     if reg.fingerprints(probs) != hashes:
         raise ValueError('Three-head prediction identity differs')
