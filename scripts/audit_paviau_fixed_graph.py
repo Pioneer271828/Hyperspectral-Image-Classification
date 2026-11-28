@@ -254,8 +254,7 @@ def run(args):
                             graph, q_hash, clock = capture(model, actual, commit, role, guard.graph_scale)
                             ghash = tensor_hash(graph)
                             nodes = graph.shape[0]
-                            height, width = actual.view.observation.shape[:2]
-                            grid = tuple(actual.receipt["grid_shape"])
+                            height, width = actual.lattice.shape
                             # The observation grid is a pixel lattice. The graph grid comes from
                             # the original graph builder on that lattice.
                             graph_grid = model.backbone.learnable_graph._grid_shape(height, width, guard.graph_scale)
@@ -276,7 +275,7 @@ def run(args):
                             context = dict(case=case_id, seed=seed, factor=factor, role=role, slot=index, view=view,
                                            exposure_index=ordering.get((row["id"], view)), points=len(row["samples"]),
                                            observation_sha256=actual.receipt["observation"], q_sha256=q_hash,
-                                           input_grid=grid, key=key)
+                                           input_grid=shape, key=key)
                             context_file.write(json.dumps(context, sort_keys=True) + "\n")
                             contexts.append(context)
                             timings.append(clock)
