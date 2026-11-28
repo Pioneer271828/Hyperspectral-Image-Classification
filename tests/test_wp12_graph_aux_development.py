@@ -165,6 +165,14 @@ def independent_integer_audit(output):
         return Fraction(sum(picked), len(picked))
 
     summary = read(output / "summary.json")
+    with (output / "paired-scenes.csv").open(newline="", encoding="utf-8") as stream:
+        scene_table = list(csv.DictReader(stream))
+    for row in scene_table:
+        n, s = row["scene"], int(row["seed"])
+        a, b = correct(s, row["candidate"], n), correct(s, row["baseline"], n)
+        count = len(points[n])
+        assert [int(row[k]) for k in ("support", "candidate_correct", "baseline_correct")] == [count, count*a, count*b]
+        assert float(row["oa_delta_pp"]) == float(100 * (a-b))
     for row in summary["paired"]:
         a, b = row["candidate"], row["baseline"]
         oa = sum(correct(seed, a, scene) - correct(seed, b, scene) for seed in SEEDS for scene in NAMES) / 9
@@ -175,7 +183,12 @@ def independent_integer_audit(output):
     assert [r["passed"] for r in summary["decision"]["focus_guards"]] == [
         sum(correct(s, ARMS[1], n, c) - correct(s, ARMS[0], n, c) for s in SEEDS) / 3 >= Fraction(-2, 100)
         for n, c in (("paviaU", 4), ("whu-honghu", 5))]
-    return dict(head_scores=heads, predictions=predicted_points, paired_class_rows=len(table),
+    primary = summary["paired"][0]
+    guards = [r["passed"] for r in summary["decision"]["focus_guards"]]
+    hypothesis = primary["macro_oa_delta_pp"] >= 0 and primary["minimum_class_mean_recall_delta_pp"] > 0
+    assert summary["decision"]["hypothesis"] == ("passed" if hypothesis else "failed")
+    assert summary["decision"]["disposition"] == ("passed" if hypothesis and all(guards) else "failed")
+    return dict(head_scores=heads, predictions=predicted_points, paired_class_rows=len(table), paired_scene_rows=len(scene_table),
                 paired_contrasts=len(summary["paired"]))
 
 
@@ -283,6 +296,20 @@ class DevelopmentCLI(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Changed pinned file"):
             self.score(frozen_sha, self.scored, windows=bad_release, approval="b"*64)
         refused.append("untrusted_approval_digest")
+        path = bad_release / "paviaU-observations.pt"
+        original_observations = path.read_bytes()
+        raw = torch.load(path, weights_only=True)
+        raw["train"][0, 0, 0] += 30
+        torch.save(raw, path)
+        changed = deepcopy(manifest)
+        changed["scenes"]["paviaU"]["observations_sha256"] = hash_file(path)
+        changed_approval = update_authority(bad_release, changed, self.f["plan_sha"], self.f["release_sha"])
+        with patch("evaluation.wp12_graph_aux_development.read_confirmed_labels", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "Actual training preprocessing"):
+                self.score(frozen_sha, self.scored, windows=bad_release, approval=changed_approval)
+        path.write_bytes(original_observations)
+        refused.append("altered_training_preprocessing_with_resealed_bytes")
+        approval = update_authority(bad_release, manifest, self.f["plan_sha"], self.f["release_sha"])
         with (bad_release / "whu-honghu-observations.pt").open("ab") as stream:
             stream.write(b"corruption")
         with self.assertRaisesRegex(ValueError, "Changed released bytes"):
@@ -299,7 +326,8 @@ class DevelopmentCLI(unittest.TestCase):
         with patch("evaluation.wp12_graph_aux_development.read_confirmed_labels", side_effect=AssertionError):
             self.assertEqual(self.score(frozen_sha, self.scored), checksum)
         audit = independent_integer_audit(self.scored)
-        self.assertEqual(audit, dict(head_scores=54, predictions=36000, paired_class_rows=360, paired_contrasts=3))
+        self.assertEqual(audit, dict(head_scores=54, predictions=36000, paired_class_rows=360,
+                                     paired_scene_rows=27, paired_contrasts=3))
         decision = read(self.scored / "summary.json")["decision"]
         self.assertEqual(decision["eligible_classes"], 40)
         self.assertEqual(decision["hypothesis"], "failed")

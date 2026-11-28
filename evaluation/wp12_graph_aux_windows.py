@@ -123,9 +123,14 @@ def normalization(train, development):
 def fixed_graph(projected, scale, seed):
     # Original graph builder on a single crop. Labels have already been applied
     # to the training projection. The SLIC / hypergraph receives no labels.
-    with graph_random_state(seed):
-        generator = LDA_SLIC(projected, np.zeros(projected.shape[:2]), projected.shape[-1])
-        assignment, _, adjacency, _ = generator.SLIC_Process(projected, scale=scale)
+    previous = np.random.get_state()
+    try:
+        np.random.seed(seed)
+        with graph_random_state(seed):
+            generator = LDA_SLIC(projected, np.zeros(projected.shape[:2]), projected.shape[-1])
+            assignment, _, adjacency, _ = generator.SLIC_Process(projected, scale=scale)
+    finally:
+        np.random.set_state(previous)
     q = dense_assignment_to_sparse_tensor(assignment, "cpu")
     a = torch.from_numpy(adjacency.astype(np.float32))
     require(q.shape[1] > 1 and a.shape == (q.shape[1], q.shape[1]) and torch.isfinite(a).all(),
