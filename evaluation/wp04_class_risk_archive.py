@@ -153,7 +153,10 @@ def final_archive(root, cfg, splits, selected, frozen):
     require(published["status"]=="completed" and published["source"]["commit"]==frozen["source"]["commit"]
             and published["consumer"]["commit"]==frozen["consumer"]["commit"]
             and published["policy"]==frozen["policy"]==independent["policy"] and independent["status"]=="passed"
-            and published["optimizer_updates"]==0 and published["training_artifacts_unchanged"] is True,
+            and published["optimizer_updates"]==independent["optimizer_updates"]==0
+            and published["training_artifacts_unchanged"]==independent["training_artifacts_unchanged"]
+                ==len(frozen["training_artifacts"])
+            and published["inputs_unchanged"]==independent["inputs_unchanged"]==13,
             "Published final aggregate changed")
     data = {}
     for item in published["rows"]:
