@@ -1,0 +1,90 @@
+{
+  "schema": "wp09_development_known_rejection_v1",
+  "references": [
+    "主计划§13",
+    "实施计划§19.10",
+    "Issue #415",
+    "#325",
+    "#359",
+    "#498"
+  ],
+  "historical_wp09": {
+    "stream_review": "82ade3a035c955953f230679593d1c992f0b38d6b4019a1a928fc274d1662e8d",
+    "registered_workflow": "d1cee0e8f7044ab5e144606e5acc8abd13b071fa1a5a6c194087ea800f358f83",
+    "causal": "9292324d143c49a4733e0690a8dffe87580ed00df1499b45e6c0f73326880a23",
+    "status": "Read custody receipts only. Never open historical score labels, archived prediction arrays, target frames or anchors. PaviaU TTA shared model step 7 and blocks A/B are the old label-blind training role."
+  },
+  "source": {
+    "dataset": "paviaU",
+    "model_steps": 1200,
+    "model_seeds": [
+      64,
+      512,
+      2048
+    ],
+    "roles": [
+      "devtrain",
+      "devval"
+    ],
+    "class_ids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "bank": "9bdf53a87354cfe1e1b97b0f9931397ce680691ac79e619352ab0e882e77d929",
+    "view": "full",
+    "factor": 1,
+    "graph_scale": 50,
+    "training_support_count": 45,
+    "development_count": 45,
+    "history": "Previously approved native PaviaU source classifiers trained on original development training roles and selected with the original development validation roster; present study is a source-development diagnostic, no independent confirmation.",
+    "separation": "Same release, disjoint source prototype fitting from original devtrain; source validation splits at the parent block level. Only already released source labels."
+  },
+  "design": {
+    "heldout_search": "Among original devval whole-parent subsets, consider from one to three points per each known class, leave at least 23 points and two points per class in the calibration pool. Choose minimum |n-18|, then sum |class_count-2|, then lexicographic sorted parent IDs. One fixed evaluation set across models and seeds.",
+    "calibration_seeds": [
+      64,
+      512,
+      2048
+    ],
+    "calibration_count": 23,
+    "calibration_sample": "PCG64 seed, two distinct points per reported class then five additional distinct pool points. Evaluation IDs and parents remain fixed. No source fit point in calibration or evaluation.",
+    "methods": [
+      "msp",
+      "energy",
+      "prototype_squared_distance"
+    ],
+    "heads": [
+      "fused",
+      "graph",
+      "cnn"
+    ],
+    "logit_temperature": 1,
+    "known_coverage": [
+      0.8,
+      0.9,
+      0.95,
+      1
+    ],
+    "comparator": "Reuse the E4c source_validation rank and reject only score > threshold; retain exact ties. Freeze source/threshold records before scoring the evaluation samples.",
+    "negative_duplicate": "Verify original calibrate rejects duplicate identifiers. Counterfactual threshold only repeats three additional copies of the smallest numeric global ID in each calibration set. Mark demo invalid and do not feed into normal admission.",
+    "report": [
+      "known_false_rejections",
+      "correct_known_rejections",
+      "misclassified_known_rejections",
+      "OS*_class_macro_recall_including_rejection",
+      "known_macro_f1",
+      "per_class_recall_and_worst_class",
+      "pairwise_decision_disagreement",
+      "calibration_overlap",
+      "repeated_point_denominators"
+    ],
+    "unknown": "No admitted true unknowns or proof of their complete exclusion from original source training and preprocessing. Unknown recall, HOS, AUROC and FPR95 remain missing. Do not invent an unknown ID."
+  }
+}
