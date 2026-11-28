@@ -80,6 +80,7 @@ def frozen_commands(commands):
     serve.add_argument("--seed", type=int)
     serve.add_argument("--heavy-budget", type=int)
     serve.add_argument("--retry-interrupted", action="store_true")
+    serve.add_argument("--gpu", metavar="PHYSICAL_UUID")
     stream = commands.add_parser("deploy-stream", help="Run the synthetic-only causal WP11 fixture")
     stream.add_argument("--engineering-fixture", action="store_true", required=True)
     stream.add_argument("--heavy-budget", type=int, required=True)
@@ -104,6 +105,8 @@ def frozen_commands(commands):
         stage.add_argument("--partition", choices=("native", "grid", "slic"), default="native")
         stage.add_argument("--gpu", metavar="PHYSICAL_UUID")
         stage.add_argument("--out", required=True)
+    for stage in (serve, deploy, precision):
+        stage.add_argument("--fp32-graph-checks", choices=("reference", "grouped"), default="reference")
 
 
 def frozen_deployment(args, code, out):
@@ -118,7 +121,8 @@ def frozen_deployment(args, code, out):
         deploy_precision(args.inputs, args.input_sha256, out, code, requested=args.arm,
                          partition=args.partition, gpu=args.gpu, provider=args.torchao_source,
                          cuda_pointwise_proof=args.cuda_int8_pointwise,
-                         cuda_pointwise_variant=args.cuda_int8_pointwise_variant)
+                         cuda_pointwise_variant=args.cuda_int8_pointwise_variant,
+                         graph_checks=args.fp32_graph_checks)
         return
 
     from inference.wp11_frozen_deployment import deployment_arithmetic, open_runtime, place_requests, read_inputs, sha
@@ -137,7 +141,8 @@ def frozen_deployment(args, code, out):
         if gpu is not None:
             torch.cuda.reset_peak_memory_stats()
             requests = place_requests(requests, numeric["device"])
-        runtime = open_runtime(capsule, inputs, args.mode, partition=args.partition, device=numeric["device"])
+        runtime = open_runtime(capsule, inputs, args.mode, partition=args.partition, device=numeric["device"],
+                               graph_checks=args.fp32_graph_checks)
         result = runtime.run(requests, args.mode)
         predictions_cpu = [tuple(head.cpu() for head in block) for block in result.pop("predictions")]
         peaks = (dict(allocated=torch.cuda.max_memory_allocated(), reserved=torch.cuda.max_memory_reserved())
@@ -149,6 +154,9 @@ def frozen_deployment(args, code, out):
     with predictions.open("xb") as stream:
         torch.save(predictions_cpu, stream)
     write_json(out / "receipt.json", dict(result, partition=args.partition, mode=args.mode,
+                                         **({"graph_checks":runtime.graph_checks,
+                                             "graph_check_counts":dict(runtime.graph_check_counts)}
+                                            if args.fp32_graph_checks != "reference" else {}),
                                          commit=code["commit"], states=dict(runtime.identity),
                                          inputs_sha256=args.input_sha256, predictions_sha256=sha(predictions),
                                          arithmetic=numeric, cuda_peak_bytes=peaks, graph_kernels=dict(kernels),

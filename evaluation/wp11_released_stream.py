@@ -1,6 +1,7 @@
 """Serve admitted Paper C development views one arrival at a time."""
 
 import io
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import sys
@@ -12,7 +13,7 @@ from inference.wp11_call_budget import (
     LAZY_PIN, PINS, authenticated, normalized_parent, original_statistics, original_view, pin_named,
     publish_models, published_axes, require,
 )
-from inference.wp11_frozen_deployment import open_runtime, read_inputs, sha
+from inference.wp11_frozen_deployment import deployment_arithmetic, open_runtime, read_inputs, sha
 from inference.wp11_online import open_stream
 from model.research_config import digest
 from research_runtime import require_frozen_code, tensor_hash
@@ -94,14 +95,29 @@ def emit(row):
 
 
 def main(args, code, out):
-    if training_container_kind() != "lxc" or torch.cuda.is_available() or not out.is_relative_to(Path("/dev/shm")):
-        raise ValueError("The released replay requires CPU in the authorized LXC memory filesystem")
+    gpu = getattr(args, "gpu", None)
+    if (training_container_kind() != "lxc" or (gpu is None and torch.cuda.is_available())
+            or not out.is_relative_to(Path("/dev/shm"))):
+        raise ValueError("The released replay requires an explicit device in the authorized LXC memory filesystem")
     if args.command == "publish-released-stream":
         pin = prepare_release(args.paper_case, args.original_capsule, out)
         require_frozen_code(code)
         emit(dict(event="published", scope=SCOPE, release_sha256=pin))
         return
 
+    graph_checks = getattr(args, "fp32_graph_checks", "reference")
+    if graph_checks == "grouped" and (gpu is None or args.policy == "fixed_light"):
+        raise ValueError("Grouped checks require a CUDA policy with a full route")
+    context = deployment_arithmetic(gpu) if gpu is not None else nullcontext({"device": "cpu"})
+    with context as numeric:
+        execution = (dict(physical_uuid=gpu, protocol=numeric["protocol"], graph_checks=graph_checks)
+                     if gpu is not None else None)
+        if execution is not None:
+            torch.cuda.reset_peak_memory_stats()
+        serve(args, code, out, numeric["device"], execution, graph_checks)
+
+
+def serve(args, code, out, device, execution, graph_checks):
     stage = args.release.resolve()
     require(stage.is_relative_to(Path("/dev/shm")) and not out.is_relative_to(stage),
             "Select an external memory journal, outside the admitted release")
@@ -109,10 +125,10 @@ def main(args, code, out):
     source = ReleasedObservations(args.paper_case, stage, args.release_sha256)
     full_loads = []
     runtime = open_runtime(stage, source.release, "full" if args.policy == "fixed_full" else "direct",
-                           full_loads=full_loads)
+                           full_loads=full_loads, device=device, graph_checks=graph_checks)
     with open_stream(out, runtime, commit=code["commit"], fixture=SCOPE, threshold=None, min_coverage=0.,
                      heavy_budget=args.heavy_budget, decision=args.policy, seed=args.seed,
-                     release=args.release_sha256) as stream:
+                     release=args.release_sha256, execution=execution) as stream:
         emit(dict(event="ready", scope=SCOPE, policy=stream.policy, setup_ms=elapsed(init)))
         invocation = perf_counter_ns()
         for line in sys.stdin:
@@ -128,5 +144,10 @@ def main(args, code, out):
                       materialized_ms=materialized_ms, arrival_to_ready_ms=elapsed(arrival),
                       new_heavy_weight_reads=len(full_loads) - before))
         require_frozen_code(code)
+        telemetry = (dict(graph_check_counts=dict(runtime.graph_check_counts),
+                          cuda_peak_bytes=dict(allocated=torch.cuda.max_memory_allocated(),
+                                               reserved=torch.cuda.max_memory_reserved()))
+                     if execution is not None else {})
         emit(dict(event="eof", **stream.summary(), invocation_heavy_weight_reads=len(full_loads),
+                  **telemetry,
                   stream_open_to_eof_ms=elapsed(invocation), labels_read=0, query_reads=0, optimizer_updates=0))

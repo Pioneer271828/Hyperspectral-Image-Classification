@@ -53,7 +53,8 @@ def place_requests(requests, device):
                     widths=None if r.widths is None else r.widths.to(device)) for r in requests]
 
 
-def open_runtime(base, inputs, mode, *, partition="native", full_loads=None, device="cpu"):
+def open_runtime(base, inputs, mode, *, partition="native", full_loads=None, device="cpu",
+                 graph_checks="reference"):
     files = inputs["files"]
     states = dict(inputs["states"])
 
@@ -70,4 +71,5 @@ def open_runtime(base, inputs, mode, *, partition="native", full_loads=None, dev
         light = None
     else:
         light = load_light(base/"light.pt", files["light.pt"])
-    return Runtime(device=device, light=light, full_loader=load_full, identity=states, partition=partition)
+    return Runtime(device=device, light=light, full_loader=load_full, identity=states, partition=partition,
+                   graph_checks=graph_checks)
