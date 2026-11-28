@@ -21,7 +21,7 @@ from transfer.conditional_multiscale import ConditionalMultiscaleVCASAHGCN
 from transfer.g3_training import state_hash
 
 STATIC = ("full", "light")
-ROUTED = ("adaptive", "random")
+ROUTED = ("adaptive", "random", "direct")
 COUNTS = ("light_calls","full_calls","graph_builds","graph_reuses","gate_calls","coverage_fallbacks","light_failures")
 PARTITIONS = ("native", "grid", "slic")
 
@@ -84,10 +84,15 @@ class RecoverableLightFailure(RuntimeError):
     """Data-dependent fast-path failure that permits a proven healthy full route."""
 
 
+class FullBudgetExhausted(RuntimeError):
+    """The required full lane cannot start within the hard physical allowance."""
+
+
 class RouteFailure(RuntimeError):
-    def __init__(self,key,stats):
+    def __init__(self,key,stats,*,route_reason=None):
         super().__init__(f"Required full deployment path failed for {key}")
         self.stats=dict(stats)
+        self.route_reason=route_reason
 
 
 def uninstrumented(model):
@@ -271,11 +276,11 @@ class Runtime:
         return self.light(request.scene,request.x,wavelengths=request.waves)
 
     @torch.inference_mode()
-    def run(self, requests, mode, *, threshold=None, min_coverage=0., random_fast=None, faults=None):
+    def run(self, requests, mode, *, threshold=None, min_coverage=0., random_fast=None, direct_light=None, faults=None, allow_full=True):
         with self._run_lock:
-            return self._run(requests, mode, threshold, min_coverage, random_fast, faults)
+            return self._run(requests, mode, threshold, min_coverage, random_fast, direct_light, faults, allow_full)
 
-    def _run(self, requests, mode, threshold, min_coverage, random_fast, faults):
+    def _run(self, requests, mode, threshold, min_coverage, random_fast, direct_light, faults, allow_full):
         if mode not in (*STATIC,*ROUTED) or not requests or len({r.key for r in requests})!=len(requests):
             raise ValueError("Explicit deployment path and unique native requests required")
         if mode in ROUTED and not self.routable:
@@ -284,6 +289,14 @@ class Runtime:
             raise ValueError("Only the pinned margin threshold may route")
         if mode=="random" and (random_fast is None or not set(random_fast)<={r.key for r in requests}):
             raise ValueError("Explicit matched workload random routes required")
+        if mode == "direct":
+            if direct_light is None or random_fast is not None or threshold is not None:
+                raise ValueError("Direct mode requires only its registered light keys")
+            direct_light = frozenset(direct_light)
+            if not direct_light <= {r.key for r in requests}:
+                raise ValueError("Direct light keys must belong to this request batch")
+        elif direct_light is not None:
+            raise ValueError("Direct light keys require direct mode")
         if self.version()!=self.versions:
             self.cache.clear()
             raise ValueError("Frozen deployment model changed")
@@ -319,6 +332,8 @@ class Runtime:
                 if not allowed:
                     stats["coverage_fallbacks"]+=1
                     reason="metadata_or_coverage"
+                elif mode == "direct" and request.key not in direct_light:
+                    reason="preassigned_full"
                 else:
                     try:
                         light=self._light(request,stats)
@@ -329,7 +344,7 @@ class Runtime:
                             stats["gate_calls"]+=1
                             accepted=score>=threshold
                         else:
-                            accepted=request.key in random_fast
+                            accepted=mode == "direct" or request.key in random_fast
                         if accepted:
                             p=(light,)
                             route="light"
@@ -339,12 +354,14 @@ class Runtime:
                         reason="light_failure"
             if p is None:
                 try:
+                    if not allow_full:
+                        raise FullBudgetExhausted("Required full call would exceed the hard budget")
                     if faults.get(request.key)=="full":
                         raise RuntimeError("Registered full failure")
                     p=self._full(request,stats,graph_clock)
                 except Exception as error:
                     self.sync()
-                    raise RouteFailure(request.key,dict(stats,failed_elapsed_ms=clock_ms(started))) from error
+                    raise RouteFailure(request.key,dict(stats,failed_elapsed_ms=clock_ms(started)),route_reason=reason) from error
             routes.append(dict(key=request.key,route=route,reason=reason,score=score))
             probability.append(p)
         if outer is not None:
