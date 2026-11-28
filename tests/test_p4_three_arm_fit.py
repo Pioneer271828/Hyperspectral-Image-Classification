@@ -116,7 +116,8 @@ class HongHuFittingTests(unittest.TestCase):
                             self.assertEqual(sum(metrics['class_correct']) / (5*classes), saved['oa'][head])
                     chosen = next(event['heads'] for event in timeline if event['step'] == row['selected_step'])
                     for head, metrics in row['fit']['selected']['val']['heads'].items():
-                        self.assertEqual(chosen[head]['prediction_counts'], metrics['prediction_histogram'])
+                        self.assertEqual(chosen[head]['prediction_counts'],
+                                         [sum(col) for col in zip(*metrics['confusion'], strict=True)])
                         self.assertEqual(chosen[head]['class_correct'], [r[i] for i, r in enumerate(metrics['confusion'])])
                     for condition in row['observations'].values():
                         for head in condition['heads'].values():
