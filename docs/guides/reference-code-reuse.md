@@ -25,6 +25,8 @@ An implementation Issue should contain these fields:
 
 ## Review already implemented modules (2026-11-13)
 
+The [module reuse decisions](module-reuse-decisions.md) link the latest scoped audits and the version-bound delivery matrix.
+
 The user has also requested a retrospective open-source review of every delivered module. Follow the [module-wide review and replacement plan](../../research/已完成模块开源复用与替换审查计划_20261113.md), master plan §22.5 and implementation plan §19.15. Map every delivered implementation to an immutable local revision and a candidate or a documented absence of a suitable candidate; reuse dated prior reviews without claiming a new reproduction.
 
 Classify candidates as equivalent implementation, same-responsibility alternative, or related research only. A related architecture must not silently redefine the module. License metadata, source inspection, test presence, upstream execution, project integration and real accuracy evidence are separate fields. Inspect borrowed code and weight licenses independently. Keep explicit attribution and a file-level modification manifest.

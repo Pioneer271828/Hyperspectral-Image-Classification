@@ -1,0 +1,470 @@
+{
+  "schema": 1,
+  "base": "b106be1d0dbafd0c6efc776f230a85912cd3bcf4",
+  "reviewed_prior": [
+    "docs/references/completed-module-oss-review-20261113.json",
+    "docs/references/oss-a-module-crosswalk.json",
+    "docs/references/oss-a-priority-source-review.json",
+    "docs/references/oss-b-source-review.json",
+    "docs/references/oss-c-source-closeout.json"
+  ],
+  "work_packages": [
+    {
+      "id": "WP01",
+      "families": [
+        "CUR",
+        "C0"
+      ],
+      "paths": [
+        "scripts/run_curriculum.py",
+        "transfer/curriculum_training.py",
+        "transfer/curriculum_factorial.py"
+      ],
+      "tests": [
+        "tests/test_curriculum_exposure.py",
+        "tests/test_curriculum_factorial.py"
+      ],
+      "boundary": "样本与观测课程须守标签角色、有效曝光和恢复；CurBench 许可未确认。真实双因素收益待独立确认。"
+    },
+    {
+      "id": "WP02",
+      "families": [
+        "C1",
+        "E4a",
+        "M3"
+      ],
+      "paths": [
+        "loadData/spatial_protocol.py",
+        "scripts/prepare_spatial_development.py",
+        "scripts/run_slic_portability.py"
+      ],
+      "tests": [
+        "tests/test_spatial_c1b.py",
+        "tests/test_slic_assignment.py"
+      ],
+      "boundary": "SLIC 只覆盖接纳块的硬归属，空间隔离、标签角色和独立传感器留出由项目固定；跨设备和独立场景须按原协议。"
+    },
+    {
+      "id": "WP03",
+      "families": [
+        "C0",
+        "E0",
+        "E4a",
+        "M2"
+      ],
+      "paths": [
+        "scripts/train_target_full.py",
+        "model/checkpoint_io.py",
+        "evaluation/wp03_engineering_evidence.py"
+      ],
+      "tests": [
+        "tests/test_target_study.py",
+        "tests/test_g4_light_adapter_memory.py"
+      ],
+      "boundary": "恢复与逐类门槛取决于已登记批次。历史部分完成和失败保留，短测不能替代独立迁移确认。"
+    },
+    {
+      "id": "WP04",
+      "families": [
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7",
+        "M8"
+      ],
+      "paths": [
+        "scripts/run_wp04_factorial.py",
+        "scripts/run_wp04_residual_message.py",
+        "model/VCASAHGCN.py"
+      ],
+      "tests": [
+        "tests/test_region_residual_integration.py",
+        "tests/test_interaction_m6.py",
+        "tests/test_fusion_m8.py"
+      ],
+      "boundary": "硬/学习归属、区域残差、方向消息和三头来源分别核对。已有同协议对照只覆盖登记的结构与场景。"
+    },
+    {
+      "id": "WP05",
+      "families": [
+        "M1",
+        "M2",
+        "E1",
+        "E4a"
+      ],
+      "paths": [
+        "loadData/observation_sampling.py",
+        "model/variable_channel_adapter.py",
+        "model/observation_coverage.py",
+        "scripts/audit_wp05_metadata.py"
+      ],
+      "tests": [
+        "tests/test_observation_sampling.py",
+        "tests/test_vca_m2.py",
+        "tests/test_coverage_integration.py"
+      ],
+      "boundary": "三景逐带校准与原始删带映射未齐。保留近似域的证据与索引回退，缺校准不能自动升格。"
+    },
+    {
+      "id": "WP06",
+      "families": [
+        "E0",
+        "M4",
+        "M6",
+        "M7",
+        "E3"
+      ],
+      "paths": [
+        "scripts/check_wp06_causal_boundary.py",
+        "transfer/controlled_regional_support.py",
+        "evaluation/wp06_observation_audit.py"
+      ],
+      "tests": [
+        "tests/test_controlled_signal.py",
+        "tests/test_wp06_xuzhou_signals.py"
+      ],
+      "boundary": "冻结特征有界归因，逐类与空间协议限制见各报告。历史匹配删边的正负结论均保留。"
+    },
+    {
+      "id": "WP07",
+      "families": [
+        "E2",
+        "M7"
+      ],
+      "paths": [
+        "scripts/run_native_scale.py",
+        "transfer/conditional_multiscale.py",
+        "transfer/multiscale_region_graph.py"
+      ],
+      "tests": [
+        "tests/test_conditional_multiscale.py",
+        "tests/test_native_scale.py"
+      ],
+      "boundary": "共享卷积核、CNN 场景标量和独立图半径。timm 的逐通道/BN 路由只作参照；真实条件归因和收益各按注册读数。"
+    },
+    {
+      "id": "WP08",
+      "families": [
+        "M6",
+        "M7",
+        "M8",
+        "E3"
+      ],
+      "paths": [
+        "scripts/run_native_support.py",
+        "transfer/region_message_attention.py",
+        "transfer/regional_support_evolution.py"
+      ],
+      "tests": [
+        "tests/test_region_message_attention.py",
+        "tests/test_regional_support_evolution.py",
+        "tests/test_oss_a_mita_region.py"
+      ],
+      "boundary": "区域 ID、支撑集和逐方向消息保持原实现。MiTA 专家归一化只作数学反例/对照，冻结五块一致性不扩至新设备和适配轨迹。"
+    },
+    {
+      "id": "WP09",
+      "families": [
+        "E4b",
+        "E4c"
+      ],
+      "paths": [
+        "scripts/review_wp09_tent.py",
+        "scripts/review_wp09_openood.py",
+        "evaluation/wp09_registered_workflow.py"
+      ],
+      "tests": [
+        "tests/test_wp09_online_tta.py",
+        "tests/test_wp09_registered_workflow.py"
+      ],
+      "boundary": "可选 Tent 熵和 OpenOOD 冻结打分。生产持续流、因果读写和已知源阈值沿用本地；未授权 query 与独立未知区域等待原门槛。"
+    },
+    {
+      "id": "WP10",
+      "families": [
+        "MASK",
+        "MON",
+        "LR",
+        "PTQ",
+        "QAT",
+        "TQ",
+        "M8"
+      ],
+      "paths": [
+        "scripts/run_frozen_cpu_deployment.py",
+        "inference/wp10_precision_deployment.py",
+        "compression/low_rank.py",
+        "scripts/audit_wp10_fusion_dependency.py"
+      ],
+      "tests": [
+        "tests/test_wp10_deployment_cost.py",
+        "tests/test_low_rank_tensorly.py",
+        "tests/test_oss_a_fusion_dependency.py"
+      ],
+      "boundary": "完整 FP32 默认。依赖图、SVD、INT8 算术与可选已链接 CPU 内核各有限定；剪枝真实收益、目标硬件成本及逐类保护须单独验收。"
+    },
+    {
+      "id": "WP11",
+      "families": [
+        "DY",
+        "C0",
+        "E0"
+      ],
+      "paths": [
+        "scripts/run_wp11_execution.py",
+        "inference/wp11_frozen_deployment.py",
+        "evaluation/wp11_deployment_cost.py"
+      ],
+      "tests": [
+        "tests/test_wp11_native_deployment.py",
+        "tests/test_integrated_deployment_cli.py"
+      ],
+      "boundary": "保留同预算轻重模型、路由阈值和成本口径。独立标签托管和盲确认仍由现有门禁控制。"
+    },
+    {
+      "id": "WP12",
+      "families": [
+        "WP12",
+        "E0",
+        "C0"
+      ],
+      "paths": [
+        "evaluation/wp12_release_results.py",
+        "evaluation/wp12_deployment_report.py",
+        "scripts/run_wp12_cost_campaign.py"
+      ],
+      "tests": [
+        "tests/test_wp12_release_results.py",
+        "tests/test_wp12_frozen54_deployment.py"
+      ],
+      "boundary": "算术核对工具限定于同标签语义与固定混淆计数；真实分类、成本、资源和独立释放证据按各版本绑定。"
+    }
+  ],
+  "integrated_audits": [
+    {
+      "id": "torch-pruning-fusion",
+      "commit": "3bc3f6547779070e2e49edc65045cc3007e80ac3",
+      "families": [
+        "MASK",
+        "MON",
+        "M8"
+      ],
+      "entry": "scripts/audit_wp10_fusion_dependency.py",
+      "paths": [
+        "scripts/audit_wp10_fusion_dependency.py",
+        "tests/test_oss_a_fusion_dependency.py",
+        "transfer/oss_a_fusion_dependency.py"
+      ],
+      "upstream": [
+        "VainF/Torch-Pruning"
+      ],
+      "scope": "合成 CPU／严格 CUDA 终端依赖组预检与数值核对",
+      "decision": "optional_oracle",
+      "archive": "wp10-fusion-depgraph-evidence.tar.gz",
+      "archive_sha256": "d1195d13789279c77c9a4eb9701b606ced7e01890688f7b0d0bc8e69d85c30c6",
+      "evidence": "原范围 31 项 CPU 回归，三种归一化 CPU/CUDA 夹具，每种 14 个张量轴，生产终端未迁移。动态融合/归一化和只靠 trace 会误纳入或遗漏依赖。"
+    },
+    {
+      "id": "mita-region",
+      "commit": "6266e13df07c4c9fb41b4003f1b334a86033edb3",
+      "families": [
+        "M6",
+        "M7",
+        "M8",
+        "E3"
+      ],
+      "entry": "scripts/audit_wp08_mita_region.py",
+      "paths": [
+        "scripts/audit_wp08_mita_region.py",
+        "tests/test_oss_a_mita_region.py",
+        "transfer/oss_a_mita_expert_reduction.py"
+      ],
+      "upstream": [
+        "QishuaiWen/MiTA"
+      ],
+      "scope": "原始论文公式独立实现的合成与历史冻结开发验证；作者整网未执行",
+      "decision": "reference_only",
+      "archive": "wp08-mita-region-audit-evidence.tar.gz",
+      "archive_sha256": "19062be01f58575e9cc067ac363c39047451e4e92e8d1e197d6bad72b99a8e6e",
+      "evidence": "原范围 20 项 CPU，既有五个开发块 3,920 像素 × 三头的 11,760 个判决无翻转。MoBA 借用版本未解，图路径保留。"
+    },
+    {
+      "id": "timm-dofa",
+      "commit": "efbd2f0904efa501d075021cb3c25527bb6b8437",
+      "families": [
+        "E2",
+        "M1",
+        "M2",
+        "M7"
+      ],
+      "entry": "scripts/audit_oss_a_scale_wavelength.py",
+      "paths": [
+        "scripts/audit_oss_a_scale_wavelength.py"
+      ],
+      "upstream": [
+        "huggingface/pytorch-image-models",
+        "zhu-xlab/DOFA"
+      ],
+      "scope": "合成 CPU；timm 原注意力叶子和 DOFA 原动态 patch 文件",
+      "decision": "reference_and_optional_oracle",
+      "archive": "oss-scale-wavelength-20261128-evidence.tar.gz",
+      "archive_sha256": "6d534de66c7b89f60d3b14bcb7f116f499f251cfbdfa579a1113efa7c42e7500",
+      "evidence": "原范围 26 项 CPU 回归。timm 评估/BN、权重轴和图输入反例；DOFA 波段/单位/置换和 RNG、恢复通过。现有位置核对保留，不接入生产。"
+    }
+  ],
+  "source_updates": [
+    {
+      "repository": "scikit-image/scikit-image",
+      "commit": "a160f384523ac70173d069954b7084bee79fb68e",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE.txt",
+      "files": [
+        "skimage/segmentation/slic_superpixels.py",
+        "skimage/segmentation/_slic.pyx",
+        "skimage/segmentation/tests/test_slic.py"
+      ],
+      "families": [
+        "C1",
+        "M3"
+      ],
+      "receipt": "docs/references/oss-slic-portability-20261127.json",
+      "decision": "direct_existing",
+      "scope": "已固定的 SLIC API 和硬归属；已发布开发影像隔离对照与合成回归。"
+    },
+    {
+      "repository": "scikit-image/scikit-image",
+      "commit": "e8a42ba85aaf5fd9322ef9ca51bc21063b22fcae",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE.txt",
+      "files": [
+        "skimage/segmentation/slic_superpixels.py",
+        "skimage/segmentation/_slic.pyx",
+        "skimage/segmentation/tests/test_slic.py"
+      ],
+      "families": [
+        "C1",
+        "M3"
+      ],
+      "receipt": "docs/references/oss-slic-portability-20261127.json",
+      "decision": "optional_engineering",
+      "scope": "冻结版本迁移仅限定 SLIC 接口与已验版本；归属排列规范化，无模型精度结论；默认图选择保留。"
+    },
+    {
+      "repository": "tensorly/torch",
+      "commit": "25c915d554476d62dfc80c91de8e50fcd3d13542",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE.txt",
+      "files": [
+        "tltorch/functional/convolution.py",
+        "tltorch/factorized_layers/factorized_convolution.py"
+      ],
+      "families": [
+        "LR"
+      ],
+      "receipt": "research/reports/WP10_低秩TensorLy源码核查与冻结对照_20261114.md",
+      "decision": "incompatible_role",
+      "scope": "源码和测试入口核查。密核/CP/Tucker/TT 与项目两因子截断 SVD 的结构、顺序不同。整库未运行。"
+    },
+    {
+      "repository": "tensorly/tensorly",
+      "commit": "7401f09e05812a0c4c3d673bbaf8419acd7b33b7",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE",
+      "files": [
+        "tensorly/tenalg/svd.py",
+        "tensorly/backend/numpy_backend.py"
+      ],
+      "families": [
+        "LR"
+      ],
+      "receipt": "research/reports/WP10_低秩TensorLy源码核查与冻结对照_20261114.md",
+      "decision": "optional_oracle",
+      "scope": "核心 SVD 已执行；冻结五块同秩 CPU 三头逐位一致，CUDA 跨设备逐位失败保留。只支持离线初始化对照。"
+    },
+    {
+      "repository": "pytorch/ao",
+      "commit": "4ab9d61da2937831743bc3f7904975fe1b32de7f",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE",
+      "files": [
+        "torchao/quantization/quant_primitives.py"
+      ],
+      "families": [
+        "PTQ",
+        "QAT"
+      ],
+      "receipt": "research/reports/WP10_INT8_TorchAO静态仿射与冻结oneDNN对照_20261114.md",
+      "decision": "incompatible_environment",
+      "scope": "固定 0.19.0 wheel 导入缺 ScalingType。冻结 Torch 2.7.1 环境不合。"
+    },
+    {
+      "repository": "pytorch/ao",
+      "commit": "9338966da58ec44b60f0e0b173cabab08f942ed0",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE",
+      "files": [
+        "torchao/quantization/quant_primitives.py",
+        "torchao/quantization/pt2e/quantizer/x86_inductor_quantizer.py"
+      ],
+      "families": [
+        "PTQ",
+        "QAT"
+      ],
+      "receipt": "research/reports/WP10_INT8_TorchAO静态仿射与冻结oneDNN对照_20261114.md",
+      "decision": "optional_oracle",
+      "scope": "0.15.0 仿射算术实测。PT2E observer 与原包口径不同，冻结编译失败；CUTLASS 不在许可/运行范围。"
+    },
+    {
+      "repository": "uxlfoundation/oneDNN",
+      "commit": "8d263e693366ef8db40acc569cc7d8edf644556d",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "files": [],
+      "families": [
+        "PTQ",
+        "QAT"
+      ],
+      "receipt": "research/reports/WP10_INT8_TorchAO静态仿射与冻结oneDNN对照_20261114.md",
+      "decision": "optional_engineering",
+      "scope": "使用冻结 PyTorch 链接的已许可 CPU 算子，部分原整数包逐位对照。双层 CNN 逐类保护负项及无普遍加速结论保留；第三方许可按原收据。"
+    },
+    {
+      "repository": "DequanWang/tent",
+      "commit": "e9e926a668d85244c66a6d5c006efbd2b82e83e8",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "files": [
+        "tent.py"
+      ],
+      "families": [
+        "E4b"
+      ],
+      "receipt": "docs/references/wp09-tent-openood-review-20261114.json",
+      "decision": "optional_oracle",
+      "scope": "隔离执行熵、参数收集、BN 和 reset；只使用熵作同协议比较，运行状态和适配角色由项目管理。"
+    },
+    {
+      "repository": "Jingkang50/OpenOOD",
+      "commit": "3c35632ee91b54b09d1f085d04f94744cece7d0b",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "files": [
+        "openood/postprocessors/base_postprocessor.py",
+        "openood/postprocessors/ebo_postprocessor.py",
+        "openood/evaluators/metrics.py"
+      ],
+      "families": [
+        "E4c"
+      ],
+      "receipt": "docs/references/wp09-tent-openood-review-20261114.json",
+      "decision": "optional_oracle",
+      "scope": "固定 CPU 打分与离线计数，排除借用归属未解的 comm.py。原阈值、未知角色与查询权限由项目固定。"
+    }
+  ],
+  "new_adaptation": {
+    "selected": null,
+    "scope": "§22.5 既有候选与后续记录",
+    "reason": "仍未执行的已登记候选缺同职责、许可或本轮固定环境可用性。TensorLy 核心、SLIC、TorchAO 仿射、Tent 与 OpenOOD 已有有界实测。BRECQ 需要新增校准与优化，Zero-Time-Waste 改变出口架构和预算，HGNN 替换固定归属与归一化，均不构成本轮同条件直接适配。无条件新增外部运行时。"
+  }
+}
