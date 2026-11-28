@@ -11,6 +11,7 @@ Primary Windows workspace: **`F:/E2E_VCA`**, branch **`codex/f-drive-primary`**.
 - [Current status](research/当前搭建状态与审查整改清单_20261102.md): the single human-readable status table, generated from [current-status.json](docs/architecture/current-status.json).
 - [Delivery and branch guide](docs/guides/current-baseline.md): exact branch roles, integration boundaries and remote validation.
 - [Module map](docs/architecture/module-map.json): code and test navigation; historical notes are evidence for their named versions.
+- [Module OSS reuse decisions](docs/guides/module-reuse-decisions.md)
 - [Native development Bank and coverage CLI](docs/guides/native-coverage-release.md)
 - [WP12 real results and independent release review](docs/guides/wp12-real-release.md)
 - [WP11 deployment cost and routing](docs/guides/wp11-deployment-cost.md)
