@@ -24,7 +24,7 @@ ACCURACY = {
     "accuracy-receipt.json": "7d47cf238e03a2259d224ce1b0974792294587d7ff7617a8b44a29ab4333f83e",
 }
 REVIEWED = {
-    "scale100-condition-heads.csv": "56468cc066611a9042511ad804b97a573e765807eef0041572a7bd9b5e8c17c7f",
+    "scale100-condition-heads.csv": "56468cc066611a9042511ad804b97a573e765807eef041572a7bd9b5e8c17c7f",
     "scale100-condition-class-pairs.csv": "2d038740c9f0d244132d68d246d8459e75f2a9c16c7a3a2a6c0d9c47352100b8",
     "scale100-condition-historical-training-arm-reference.csv": "a93b27dd8f0b86a378eb4930d2b7e56115b8e6076ddabc54b8504d8cffd5b227",
     "scale16-paired-heads.csv": "090580415fcc256e9087840a58067a4dceff41f4323c8fe65a0ea891510fad36",
