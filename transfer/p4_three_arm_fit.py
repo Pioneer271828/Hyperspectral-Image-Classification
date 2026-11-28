@@ -51,6 +51,16 @@ def main():
     review.add_argument('--acceptance', required=True, type=Path)
     review.add_argument('--acceptance-sha256', required=True)
     review.add_argument('--out', required=True, type=Path)
+    freeze = modes.add_parser('freeze-independent', help='Pin all six actual step-120 states before opening labels')
+    for key in ('scope', 'acceptance', 'window'):
+        freeze.add_argument('--' + key, required=True, type=Path)
+        freeze.add_argument('--' + key + '-sha256', required=True)
+    freeze.add_argument('--execution-dir', required=True, type=Path)
+    freeze.add_argument('--out', required=True, type=Path)
+    confirm = modes.add_parser('score-independent', help='Score the separately approved independent roster')
+    for key in ('freeze', 'labels'):
+        confirm.add_argument('--' + key, required=True, type=Path)
+        confirm.add_argument('--' + key + '-sha256', required=True)
     for mode in modes.choices.values():
         mode.add_argument('--expected-commit', required=True)
     args = parser.parse_args()
@@ -64,6 +74,17 @@ def main():
         path = prepare(args.parent, args.prior, args.registration_dir, args.execution_dir, code,
                        variant='front_bn_real' if args.front_domainbn else 'real',
                        reference=args.reference, gpus=args.gpus, qualifications=args.qualification, release=release)
+    elif args.mode in ('freeze-independent', 'score-independent'):
+        from transfer import p4_front_bn_confirmation as confirmation
+
+        def linked(key):
+            return confirmation.pin(getattr(args, key), getattr(args, key + '_sha256'))
+
+        if args.mode == 'freeze-independent':
+            path = confirmation.freeze(linked('scope'), args.execution_dir, linked('acceptance'),
+                                       linked('window'), args.out, code)
+        else:
+            path = confirmation.score(linked('freeze'), linked('labels'), code)
     else:
         scope, _ = registration.load(args.scope, args.scope_sha256, code)
         device.require(scope.get('purpose') == contract.PURPOSE, 'Expected the three-arm fitting scope')

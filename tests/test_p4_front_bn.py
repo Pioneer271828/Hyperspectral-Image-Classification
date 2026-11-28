@@ -220,7 +220,8 @@ def test_front_bn_real_requires_separate_execution_release(tmp_path):
     independent = tmp_path / 'independent.json'
     write_json(independent, {'schema': 'wp05_front_domainbn_independent_role_v1',
         'approved_for_independent_development': True, 'scene': 'whu-honghu',
-        'minimum_points_per_class': 50, 'class_count': 22, 'assessment_step': 120, 'research_issue': 1})
+        'minimum_points_per_class': 50, 'class_count': 22, 'assessment_step': 120, 'research_issue': 1,
+        'window_manifest_sha256': '3' * 64})
     fields = {'schema': 'wp05_front_domainbn_execution_release_v1', 'decision': 'approved',
         'source_commit': code['commit'], 'source_hash': code['source_hash'], 'gpus': ['a', 'b'],
         'qualification_sha256': {}, 'execution': str(tmp_path), 'planned_optimizer_updates': 720,

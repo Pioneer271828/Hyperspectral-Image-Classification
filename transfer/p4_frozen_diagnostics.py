@@ -275,7 +275,7 @@ def fixed_views(scene, allowed, layout, condition, role):
              else guarded.retained_view(scene, tile, condition)) for tile, rows in layout]
 
 
-def capture(model, scene, tile, view, arm):
+def capture(model, scene, tile, view, arm, *, require_local_graph=False):
     graph = model.backbone.learnable_graph
     require(not model.training and graph is not None and 'build_graph' not in graph.__dict__,
             'A private eval model with its learned graph is required')
@@ -284,6 +284,10 @@ def capture(model, scene, tile, view, arm):
 
     def observed(*args, **kwargs):
         state = original(*args, **kwargs)
+        if require_local_graph:
+            require(state.image_shape == view.observation.global_ids.shape
+                    and state.Q.shape[0] == view.observation.global_ids.size,
+                    'Fresh graph extends outside the released crop')
         capture_rows.append({'q_sha256': tensor_hash(state.Q), 'a_sha256': tensor_hash(state.A0),
                              'q_nnz': state.Q._nnz(), 'a_nnz': state.A0._nnz()})
         return state
@@ -304,11 +308,11 @@ def capture(model, scene, tile, view, arm):
 
 
 @torch.no_grad()
-def forward_rows(model, scene, views, arm):
+def forward_rows(model, scene, views, arm, *, require_local_graph=False):
     scores = {head: [] for head in HEADS}
     graphs = []
     for tile, rows, view in views:
-        outputs, graph = capture(model, scene, tile, view, arm)
+        outputs, graph = capture(model, scene, tile, view, arm, require_local_graph=require_local_graph)
         graphs.append(graph)
         for head, probabilities in zip(HEADS, outputs):
             scores[head].append(probabilities[rows].cpu())

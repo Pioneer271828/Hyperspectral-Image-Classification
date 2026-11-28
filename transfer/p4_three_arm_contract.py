@@ -1,5 +1,6 @@
 """The bounded three-arm HongHu fitting registration contract."""
 from pathlib import Path
+import re
 
 from model.research_config import digest
 from research_runtime import hash_file
@@ -184,10 +185,13 @@ def release_pins(release, code, gpus, qualifications, execution, *, variant='rea
         independent = approval['independent_release']
         device.require(set(independent) == {'path', 'sha256'}, 'Expected pinned independent role metadata')
         roster = read_pinned(Path(independent['path']), independent['sha256'])
-        device.require(roster == {'schema': 'wp05_front_domainbn_independent_role_v1',
+        manifest_sha = roster.get('window_manifest_sha256', '')
+        device.require(isinstance(manifest_sha, str) and re.fullmatch(r'[a-f0-9]{64}', manifest_sha)
+                       and roster == {'schema': 'wp05_front_domainbn_independent_role_v1',
                                   'approved_for_independent_development': True, 'scene': 'whu-honghu',
                                   'minimum_points_per_class': 50, 'class_count': 22,
-                                  'assessment_step': 120, 'research_issue': approval['research_issue']},
+                                  'assessment_step': 120, 'research_issue': approval['research_issue'],
+                                  'window_manifest_sha256': manifest_sha},
                        'Independent development roster approval differs')
         return {path: release['sha256'], independent['path']: independent['sha256']}
     fields = {'schema', 'decision', 'source_commit', 'source_hash', 'research_issue',
