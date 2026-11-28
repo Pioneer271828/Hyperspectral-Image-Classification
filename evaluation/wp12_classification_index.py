@@ -27,7 +27,7 @@ PINS = {
     "spatial-comparison.json": "2ab088785bff14e50c6a4c1b16805a534fdf873d74513651e0707a32c8391b35",
     "spatial-receipt.json": "8f36de25dc106382265206c36435fc0ce594783aeeb7d9e660b6f90de86d42e5",
     "fixed-graph.json": "56faba27b8997fbfc70d21909c3606f2e7d818139581bc4f5eb4cfd68e43cf10",
-    "donor.json": "a6653b908aaad44bbdfdcffee4e8f931af6e66e625d3c74ad8fc6d2ef57cf2d50",
+    "donor.json": "a6653b908aaad44bdfdcffee4e8f931af6e66e625d3c74ad8fc6d2ef57cf2d50",
     "synthetic.json": "4d4ac2070dde05076fee2881fab5248e885feb02748a6084426cfc38d52626f2",
     "known-rejection.json": "df18844546ddab6c425ea4d0b16b9122db1980a35cfb0688064d81b488ca3c95",
     "fp32.json": "558fef998c2978e4441213a1939b0cea6d525aec0208da1ca0e79fd69e7b1cfc",
@@ -220,6 +220,10 @@ def wp07(receipts):
         "scale100-precision-cost.csv", "scale100-classes.csv", "scale100-condition-summary.csv",
         "scale100-condition-class-pairs.csv", "scale100-condition-historical-training-arm-reference.csv",
         "scale16-paired-heads.csv", "scale16-paired-classes.csv")}
+    source = load(receipts, "wp07-source-manifest.json", record["sources"]["accuracy"])
+    checkpoints = load(receipts, "accuracy-checkpoints.csv", source["files"]["accuracy-checkpoints.csv"]["sha256"])
+    trained = {r["checkpoint_sha256"]: r for r in checkpoints}
+    require(len(trained) == len(checkpoints) == 114, "Incomplete original training budget roster")
     axes = ("scene", "seed", "variant", "factor", "graph_scale", "step", "state", "band",
             "data_protocol", "population", "backend", "device", "checkpoint", "role", "head")
     key = lambda row: tuple(row[k] for k in axes)
@@ -232,13 +236,18 @@ def wp07(receipts):
     for row in tables["scale100-precision-cost.csv"]:
         axis = list(range(1, SCENES[row["scene"]]+1))
         counts = classes.pop(key(row))
+        fit = trained[row["checkpoint"]]
+        require(all(fit[a] == row[b] for a,b in (("scene","scene"), ("model_seed","seed"), ("factor","factor"),
+                ("arm","variant"), ("selected_step","step"), ("data_role","role"),
+                ("selected_weights_sha256","state"))) and fit["K"] == fit["validation_points_per_class"] == "5"
+                and fit["completed_resume_updates"] == "0", "WP07 training, population or model identity changed")
         require(set(counts) == set(axis), "Foreign WP07 class axis")
         metrics = count_metrics(axis, [counts[i] for i in axis])
         require(metrics["n"] == int(row["n"]) and metrics["correct"] == int(row["correct"])
                 and math.isclose(metrics["oa"], float(row["oa"]), abs_tol=1e-12)
                 and math.isclose(metrics["aa"], float(row["aa"]), abs_tol=1e-12), "WP07 aggregate differs from saved counts")
         rows.append(dict(protocol=row["data_protocol"], split=row["population"], role=row["role"], scene=row["scene"],
-            seed=int(row["seed"]), class_ids=axis, selected_step=int(row["step"]), actual_updates=None,
+            seed=int(row["seed"]), class_ids=axis, selected_step=int(row["step"]), actual_updates=int(fit["steps"]),
             head=row["head"], weight=row["checkpoint"], state=row["state"], view=row["band"], arm=row["variant"],
             graph_scale=int(row["graph_scale"]), factor=int(row["factor"]), metrics=metrics,
             cost=dict(scope=row["boundary"], device=row["device"], repeats=int(row["repeats"]),
@@ -256,8 +265,10 @@ def wp07(receipts):
         require(len(matching) == 9 and sum(int(c["n"]) for c in matching) == int(row["n"]) == 45
                 and math.isclose(100*(int(row["r2_correct"])-int(row["r1_correct"]))/45,
                                  float(row["delta_oa_pp"]), abs_tol=1e-10), "Scale-16 pair denominator differs")
-    return rows, dict(cases=114, cost_views=228, six_scale16_pairs=pairs, scale16_classes=class_pairs,
+    return rows, dict(cases=114, cost_views=228, original_actual_updates=sum(int(r["steps"]) for r in checkpoints),
+                      six_scale16_pairs=pairs, scale16_classes=class_pairs,
                       conditioned_views=record["conditioned_views"],
+                      tested_condition_summary=tables["scale100-condition-summary.csv"],
                       original_tables={name:record["files"][name] for name in tables},
                       colocated_train_pair_rows=len(tables["scale100-condition-historical-training-arm-reference.csv"]))
 
@@ -272,6 +283,8 @@ def spatial(receipts):
     for case, source in cases.items():
         scene = source["scene"]
         axis = list(range(1, SCENES[scene]+1))
+        seed_token = case.split("__", 1)[1]
+        seed = int(seed_token) if scene == "paviaU" else 512 if scene == "whu-honghu" else None
         for label, saved in source["metrics"].items():
             band, condition, head = label.split("/")
             metrics = count_metrics(axis, [(c["n"], c["correct"]) for c in saved["classes"]])
@@ -279,7 +292,7 @@ def spatial(receipts):
                     and equivalent(metrics["aa"], saved["aa"]) and equivalent(metrics["oa"], saved["oa"]),
                     "Spatial score differs from released integers")
             rows.append(dict(protocol="released_three_scene_development", scene=scene, split=source["support_identity"],
-                seed=None, actual_updates=None, selected_step=None, role=source["role"], class_ids=axis, case=case,
+                seed=seed, actual_updates=None, selected_step=None, role=source["role"], class_ids=axis, case=case,
                 view=band, arm=condition, head=head, weight=None, metrics=metrics))
     return rows, dict(independent_confirmation_points=0, released_predictions=release["frozen_predictions"],
                       geometries=release["geometry_releases"], comparison_scopes=sorted(reference))
