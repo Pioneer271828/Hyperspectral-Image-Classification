@@ -11,7 +11,7 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from loadData.spatial_protocol import observe_tile
+from loadData.spatial_tiles import observe_tile
 from model.research_config import digest
 from research_runtime import external_directory, require_frozen_code, tensor_hash
 from transfer import matched_route_admission as admission, registered_development as dev
@@ -105,7 +105,7 @@ def load_frozen(root):
     if state_hash(native) != packet["history"][endpoint["step"]-1]["state_hash"]:
         raise ValueError("Stored selected state or history differs")
     members = [scene.plan["tiles"][row["id"]] for row in record["roles"] if row["role"] == "devval"]
-    if len(members) != 5 or any(tile["partition"] != "validation" for tile in members):
+    if len(members) != 5 or any(tile["partition"] != "val" for tile in members):
         raise ValueError("Only the released five development validation blocks are permitted")
     return native, scene, members, endpoint
 
