@@ -51,21 +51,22 @@ def stream(args, release, pin, name, journal, policy, requests, *, stop=False):
                "--policy", policy, "--out", str(journal)]
     if policy == "hash_direct":
         command += ["--seed", str(SEED), "--heavy-budget", str(BUDGET)]
-    start = perf_counter_ns()
+    start = perf_counter_ns() if not args.proof_only else None
     with subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, bufsize=0) as process:
         try:
             ready = read_event(process)
-            setup = ms(start)
+            setup = ms(start) if start is not None else None
             assert ready["event"] == "ready"
             assert not trace.exists(), "Raw observation was opened before an arrival"
             rows, waits = [], []
-            stream_start = perf_counter_ns()
+            stream_start = perf_counter_ns() if start is not None else None
             for sequence, key in requests:
-                arrival = perf_counter_ns()
+                arrival = perf_counter_ns() if start is not None else None
                 process.stdin.write((json.dumps(dict(seq=sequence, request_id=key)) + "\n").encode())
                 row = read_event(process)
-                waits.append(ms(arrival))
+                if arrival is not None:
+                    waits.append(ms(arrival))
                 assert row["event"] == "response" and row["seq"] == sequence
                 assert len(trace.read_text().splitlines()) == len(rows) + 1, "Exactly one arrived view may start I/O"
                 rows.append(row)
@@ -78,8 +79,11 @@ def stream(args, release, pin, name, journal, policy, requests, *, stop=False):
                 summary = read_event(process)
                 assert summary["event"] == "eof" and process.wait(timeout=40) == 0
                 assert not process.stderr.read()
-            return dict(rows=rows, summary=summary, setup_ms=setup, first_ms=waits[0],
-                        per_request_wait_ms=waits, wall_ms=ms(stream_start))
+            result = dict(rows=rows, summary=summary)
+            if stream_start is not None:
+                result.update(setup_ms=setup, first_ms=waits[0],
+                              per_request_wait_ms=waits, wall_ms=ms(stream_start))
+            return result
         finally:
             if process.poll() is None:
                 process.kill()
@@ -101,6 +105,7 @@ def main():
     parser.add_argument("--paper-case", required=True, type=Path)
     parser.add_argument("--original-capsule", required=True, type=Path)
     parser.add_argument("--previous-reference", required=True, type=Path)
+    parser.add_argument("--proof-only", action="store_true", help="Verify outputs without collecting latency samples")
     args = parser.parse_args()
     assert args.work.resolve().is_relative_to(Path("/dev/shm")) and __debug__
     reference = json.loads(authenticated(args.previous_reference, PREVIOUS_REFERENCE))
@@ -113,13 +118,13 @@ def main():
     assert len(arrivals) == 4
     args.work.mkdir()
     release = args.work / "release"
-    start = perf_counter_ns()
+    start = perf_counter_ns() if not args.proof_only else None
     prep = subprocess.check_output([
         sys.executable, "-B", str(Path(__file__).resolve()), "--entry", str(args.work / "stage.reads"),
         "--expected-commit", args.expected_commit, "publish-released-stream",
         "--paper-case", str(args.paper_case), "--original-capsule", str(args.original_capsule), "--out", str(release),
     ], cwd=ROOT, text=True)
-    publish_ms = ms(start)
+    publish_ms = ms(start) if start is not None else None
     pin = json.loads(prep)["release_sha256"]
     assert not (args.work / "stage.reads").exists()
     cases = {
@@ -159,13 +164,15 @@ def main():
                          k: v for k, v in value["summary"].items() if k != "stream_open_to_eof_ms"
                      },
                  } for key, value in cases.items()})
+    save(args.work / "proof.json", proof)
+    if args.proof_only:
+        return
     timing = {
         key: dict(setup_ms=v["setup_ms"], first_ms=v["first_ms"], wall_ms=v["wall_ms"],
                   per_request_wait_ms=v["per_request_wait_ms"],
                   materialization_ms=[row["materialized_ms"] for row in v["rows"]])
         for key, v in cases.items()
     }
-    save(args.work / "proof.json", proof)
     save(args.work / "timing.json", dict(publication_ms=publish_ms, cases=timing))
 
 
