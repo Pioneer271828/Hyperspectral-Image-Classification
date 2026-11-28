@@ -11,6 +11,7 @@ from transfer.development_bank_training import _initial
 from transfer.development_block_probe import VIEWS
 from transfer.development_blocks import read_pin
 from transfer.g3_training import state_hash
+from transfer.native_development_calibration import PROTOCOL as CALIBRATION
 from transfer.native_released_points import LOSS, MODE, bind, scores
 from transfer.native_released_preflight import BANK_ROOTS, SCHEMA, open_bank, target_head_baseline
 from transfer.native_released_training import COMPARISONS, PAVIA_COMPARISONS, PAVIA_DESIGN
@@ -212,6 +213,8 @@ class RealReleasedRun(ReleasedBankValidation):
                     "physical_uuid": approval.get("physical_uuid"), "protocol": approval.get("protocol"),
                     "route": approval.get("route"),
                     "raw_gt_authorized": False, "query_authorized": False}
+        if "development_calibration" in approval:
+            expected["development_calibration"] = CALIBRATION
         uuid = expected["physical_uuid"]
         if (approval != expected or expected["route"] not in ("full", "split") or (uuid is not None and (type(uuid) is not str or p4.UUID.fullmatch(uuid) is None))
                 or expected["protocol"] != (p4.CPU if uuid is None else p4.CUDA_FP64_WEIGHT)):
@@ -232,6 +235,7 @@ class RealReleasedRun(ReleasedBankValidation):
         self._root = root
         self._producer = code["commit"]
         self._source_hash = code["source_hash"]
+        self.development_calibration = expected.get("development_calibration")
 
     def contract(self, classes, seed, arm, factor, producer, *, numeric=None):
         code = code_snapshot()
@@ -259,6 +263,8 @@ class RealReleasedRun(ReleasedBankValidation):
         initial = self.model_factory(model, arm, seed + 7321)
         extra = {"registered_graph_scale": self.graph_scale, "design": self.design,
                  "selector_input": "control_descriptor" if arm == "constant_joint" else "missing"} if self.design else {}
+        if self.development_calibration is not None:
+            extra["development_calibration"] = self.development_calibration
         return {"format": FORMAT, "producer": producer, "classes": classes, "seed": seed, "arm": arm,
                 "factor": factor, "supervision": MODE, "objective": LOSS, "training": train, "validation": val,
                 "steps": steps, "prefix": self._case["events"][1], "events": self._case["events"],

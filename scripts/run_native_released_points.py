@@ -34,7 +34,7 @@ def arithmetic(root, gpu, *, telemetry_only=False):
         yield execution
 
 
-def synthetic(root, out, producer, gpu, *, paviau=False):
+def synthetic(root, out, producer, gpu, *, paviau=False, calibration=False):
     results = {}
     coverage = tuple(product((9, 22), training.SEEDS, released.COMPARISONS))
     if paviau:
@@ -48,7 +48,8 @@ def synthetic(root, out, producer, gpu, *, paviau=False):
             name = f"{classes}-{seed}-f{factor}-{arm}"
             folder = out / name
             folder.mkdir()
-            spec = released.contract(classes, seed, arm, factor, producer, numeric=exec.numeric)
+            spec = released.contract(classes, seed, arm, factor, producer, numeric=exec.numeric,
+                                     calibration=calibration)
             spec_pin = transport._json_new(folder / "registration.json", spec)
             saved, stages = {}, []
             source = {"resume": "prefix", "completed": "resume"}
@@ -378,9 +379,13 @@ def main(argv=None, *, intake=None, fixture_gpu_telemetry=False):
     parser.add_argument("--model-seed",type=int)
     parser.add_argument("--head-arm")
     parser.add_argument("--reference",action="store_true")
+    parser.add_argument("--development-calibration", action="store_true",
+                        help="Record devval sufficient statistics for the synthetic suite.")
     args = parser.parse_args(argv)
     if fixture_gpu_telemetry and (args.mode != "real-stage" or intake is None or args.gpu is None):
         raise ValueError("Fixture CUDA telemetry requires a GPU and an engineering intake")
+    if args.development_calibration and args.mode != "synthetic":
+        parser.error("Real development calibration must be authorized by the pinned release")
     code = code_snapshot()
     require_frozen_code(code)
     if args.expected_commit != code["commit"] or (args.gpu is not None and args.mode == "preflight"):
@@ -429,7 +434,8 @@ def main(argv=None, *, intake=None, fixture_gpu_telemetry=False):
         result = real_stage(root, out, pinned, release, args.case, args.phase, code, args.gpu, intake=intake, **options)
     elif args.mode == "synthetic":
         out.mkdir()
-        result = synthetic(root, out, code["commit"], args.gpu, paviau=args.paviau_engineering)
+        result = synthetic(root, out, code["commit"], args.gpu, paviau=args.paviau_engineering,
+                           calibration=args.development_calibration)
     elif args.paviau_publication:
         publication = dict(zip(("path", "sha256"), args.paviau_publication, strict=True))
         out.mkdir()

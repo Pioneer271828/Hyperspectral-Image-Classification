@@ -1,0 +1,74 @@
+{
+  "schema": "wp04_graph_aux_joint_v1",
+  "reference": "M4-S2 Issue #135; WP04 §19.5; WP04/WP06 class risk",
+  "arms": {
+    "primary_only": {
+      "fused": 1,
+      "graph": 0,
+      "cnn": 0
+    },
+    "graph_aux_only": {
+      "fused": 1,
+      "graph": 1,
+      "cnn": 0
+    },
+    "legacy_three_heads": {
+      "fused": 1,
+      "graph": 1,
+      "cnn": 1
+    }
+  },
+  "model_seeds": [
+    64,
+    512,
+    2048
+  ],
+  "mode": "x_residual",
+  "weights_origin": "Unit graph auxiliary weight in the original fixed-graph three-head objective. No retuning from previous outcomes.",
+  "settings": {
+    "base_config": "configs/experiments/base97_joint.json",
+    "schedule": "existing BASE-97B schedule seed equals model seed; three sampled task calls per epoch",
+    "optimizer": "original two-group Adam, lr 0.00005 and head lr 0.0005, decay 0.001",
+    "selection": "original scene-calibrated validation fused macro OA, strict first maximum; original scheduler uses calibrated fused NLL"
+  },
+  "engineering": {
+    "profile": "engineering",
+    "role": "synthetic_train_and_selection",
+    "updates_per_case": 12,
+    "validation_steps": [
+      3,
+      6,
+      9,
+      12
+    ],
+    "interruption_after": 5,
+    "resume_updates": 7,
+    "completion_updates": 0,
+    "trajectory_budget": 216,
+    "counts": "9 continuous and 9 prefix+resume trajectories"
+  },
+  "prospective": {
+    "profile": "full",
+    "role": "approved_released_train_and_selection",
+    "launch_currently_authorized": false,
+    "case_count": 9,
+    "updates_per_case": 1503,
+    "total_updates": 13527,
+    "validation_steps": "3 through 1503, increment 30",
+    "independent_window": {
+      "scope": "new authorized source development windows with verified geographic/train/selection/input-preprocessing/graph isolation",
+      "per_class_minimum": 50,
+      "reason": "At least 50 distinct eligible points to resolve two percentage points per class.",
+      "exclude": "Original M4-S2 score records and old development/selection windows; no query or new GT access.",
+      "payload_during_training": "none; signed separate release receipt only"
+    },
+    "comparison": "graph_aux_only minus primary_only at identical seeds on independent windows; legacy_three_heads as reference. Hypothesis requires nonnegative macro OA delta and strictly higher minimum supported-class mean recall, with all pair denominators locked before scoring. Leave unscored cells and inadequate denominators undefined.",
+    "missing_real_release": true
+  },
+  "prior_wp03": {
+    "plan_sha256": "01e2ff23785775bc7da0727e893f7ab4b6606589817f8aff3bdce72755b0c570",
+    "summary_sha256": "3a8af191b5dfb95192846e0b57dbafdb6c7bfb83616d2f9fe2c17a4a68af0fd6",
+    "scope": "K10/V5 target full fine tune at 121 steps, first minimum fused NLL, archived developmental only"
+  },
+  "historical_gradients": "Frozen trace logs scalar norms for whole task calls, no signed class-gradient vectors or per-class dot products. No new real inference or gradient replay."
+}

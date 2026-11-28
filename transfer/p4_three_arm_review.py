@@ -25,6 +25,24 @@ def slope(steps, values):
     return float(100 * (axis @ np.asarray(values[-width:], dtype=np.float64)) / (axis @ axis))
 
 
+def validation_trajectory(history):
+    """Publish aggregate diagnostics from the existing validation history."""
+    trajectory = []
+    for event in history:
+        heads = {}
+        for head in HEADS:
+            metric = event['metrics'][head]
+            counts = np.asarray(metric['confusion'])
+            heads[head] = {
+                'nll': metric['nll'],
+                'class_support': counts.sum(axis=1).tolist(),
+                'class_correct': counts.diagonal().tolist(),
+                'prediction_counts': counts.sum(axis=0).tolist(),
+            }
+        trajectory.append({'step': event['step'], 'heads': heads})
+    return trajectory
+
+
 def fitting_evidence(state, receipts, sequence, chosen, observations, resume):
     trace, history = state['trace'], state['history']
     nll = [e['metrics']['fused']['nll'] for e in history]
@@ -50,6 +68,7 @@ def fitting_evidence(state, receipts, sequence, chosen, observations, resume):
                            'terminal_slope_per_100_steps': slope([e['step'] for e in history], nll),
                            'events': [{'step': e['step'], 'fused_nll': e['metrics']['fused']['nll'],
                                        'oa': {head: e['metrics'][head]['oa'] for head in HEADS}} for e in history]},
+        'validation_trajectory': validation_trajectory(history),
         'resume': resume,
         'cost': {'worker_wall_seconds': sum(call['wall_seconds'] for call in receipts),
                  'train_step': timing_summary([1000*r['train_with_hooks_seconds'] for r in timings],

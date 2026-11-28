@@ -105,6 +105,20 @@ class HongHuFittingTests(unittest.TestCase):
                     self.assertEqual([(p['start'], p['until']) for p in row['fitting']['resume']],
                                      [(0, 2), (2, 3), (3, 6)])
                     self.assertEqual(row['fitting']['resume'][0]['after'], row['fitting']['resume'][1]['before'])
+                    original = row['fitting']['validation_nll']['events']
+                    timeline = row['fitting']['validation_trajectory']
+                    self.assertEqual([event['step'] for event in timeline], row['validation_steps'])
+                    for fresh, saved in zip(timeline, original, strict=True):
+                        self.assertEqual(fresh['heads']['fused']['nll'], saved['fused_nll'])
+                        for head, metrics in fresh['heads'].items():
+                            self.assertEqual(metrics['class_support'], [5]*classes)
+                            self.assertEqual(sum(metrics['prediction_counts']), 5*classes)
+                            self.assertEqual(sum(metrics['class_correct']) / (5*classes), saved['oa'][head])
+                    chosen = next(event['heads'] for event in timeline if event['step'] == row['selected_step'])
+                    for head, metrics in row['fit']['selected']['val']['heads'].items():
+                        self.assertEqual(chosen[head]['prediction_counts'],
+                                         [sum(col) for col in zip(*metrics['confusion'], strict=True)])
+                        self.assertEqual(chosen[head]['class_correct'], [r[i] for i, r in enumerate(metrics['confusion'])])
                     for condition in row['observations'].values():
                         for head in condition['heads'].values():
                             self.assertEqual(head['class_support'], [5]*classes)
