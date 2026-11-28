@@ -4,6 +4,7 @@ from pathlib import Path
 from model.research_config import digest
 from research_runtime import hash_file
 from transfer import p4_runtime_device as device
+from transfer import p4_front_bn
 from transfer.g2_contract import read_pinned
 
 PURPOSE = 'honghu_three_arm_fit'
@@ -15,7 +16,9 @@ UNSEEN = ('odd_stride', 'stride4', 'low_half', 'high_half', 'random50')
 CONDITIONS = ('training_stride', 'odd_stride', 'stride4', 'full', 'low_half', 'high_half', 'random50')
 STEPPING = {'real': (1500, 30, (2, 30, 1500)),
             'bounded_synthetic': (6, 3, (2, 3, 6)),
-            'long_synthetic': (1500, 30, (2, 30, 1500))}
+            'long_synthetic': (1500, 30, (2, 30, 1500)),
+            'front_bn_synthetic': (120, 30, (29, 30, 31, 120)),
+            'front_bn_real': (120, 30, (29, 30, 31, 120))}
 ADMISSION_COMMIT = '3a6381cb4b0c089a10123292bc831a3a613e6106'
 ADMISSION_SOURCE = '1c4251f86d0c725323d0b00df80b516064e2ae32bc4436abe5203cd9dd5a495d'
 ADMISSION_SHA = 'a827dec0a6087d1eaf990ca086f1c28dd27e501ba0ae81c3b2c18434672e9ce5'
@@ -32,9 +35,23 @@ PROTECTION = {'max_oa_aa_drop_pp': .5, 'max_small_recall_drop_pp': 2,
               'max_small_train_support': 25, 'minimum_positive_seeds': 2}
 
 
+def real_variant(variant):
+    return variant in ('real', 'front_bn_real')
+
+
+def case_arm(case):
+    return case.get('front_bn', case['arm'])
+
+
+def arms(variant):
+    if variant in p4_front_bn.VARIANTS:
+        return p4_front_bn.MODES
+    return ('continuous',) if variant == 'long_synthetic' else ARMS
+
+
 def contract(variant, classes=None):
     device.require(variant in STEPPING, 'Unknown HongHu fitting variant')
-    synthetic = variant != 'real'
+    synthetic = not real_variant(variant)
     if variant == 'bounded_synthetic':
         device.require(type(classes) is int and classes in (9, 22), 'Expected 9 or 22 synthetic classes')
     else:
@@ -43,7 +60,7 @@ def contract(variant, classes=None):
     return {'variant': variant, 'classes': classes, 'stops': list(STEPPING[variant][2]),
             'conditions': list(CONDITIONS), 'primary_conditions': list(UNSEEN),
             'selection_condition': 'training_stride', 'protection': dict(PROTECTION),
-            'research_inference': not synthetic, 'release': None, 'execution': None,
+            'research_inference': variant == 'real', 'release': None, 'execution': None,
             'normalization': 'frozen_devtrain_minmax_selected_columns',
             'graph': 'learned_from_each_retained_view_with_original_coordinates'}
 
@@ -54,7 +71,7 @@ def validate_budget(fit, protocol, gpus, synthetic, steps, interval):
     destination = Path(fit['execution'])
     device.require(destination.is_absolute() and destination == destination.resolve(),
                    'The fitting execution directory must have a fixed absolute identity')
-    device.require({**fit, 'release': None, 'execution': None} == expected and synthetic is (variant != 'real')
+    device.require({**fit, 'release': None, 'execution': None} == expected and synthetic is (not real_variant(variant))
                    and (steps, interval) == STEPPING[variant][:2],
                    'Three-arm fitting variant, budget, calendar or role differs')
     if synthetic:
@@ -70,14 +87,16 @@ def validate_budget(fit, protocol, gpus, synthetic, steps, interval):
 def matrix(reg, keys, protocol, gpus, fit):
     index = keys.index(ROLE)
     variant = fit['variant']
-    slots = device.slots(protocol, gpus, recovery=variant != 'real' and bool(gpus))
+    slots = device.slots(protocol, gpus, recovery=not real_variant(variant) and bool(gpus))
     roles = ((512, 'continuous'),) if variant == 'long_synthetic' else (
-        (seed, arm) for seed in SEEDS for arm in ARMS)
+        (seed, arm) for seed in SEEDS for arm in arms(variant))
     seed_slots = {seed: slots[i % len(slots)] for i, seed in enumerate(SEEDS)}
     support_seed, k, method = ROLE
     return [{'id': f's{support_seed}-k{k}-{method}-m{seed}-{arm}', 'index': index,
              'support_seed': support_seed, 'k': k, 'method': method, 'model_seed': seed,
-             'sampler_seed': 64, 'arm': arm, 'physical_uuid': seed_slots[seed], 'protocol': protocol,
+             'sampler_seed': 64, 'arm': 'none' if variant in p4_front_bn.VARIANTS else arm,
+             **({'front_bn': arm} if variant in p4_front_bn.VARIANTS else {}),
+             'physical_uuid': seed_slots[seed], 'protocol': protocol,
              'observation_sha256': reg['coverage']['records']['train']['record_hash']}
             for seed, arm in roles]
 
@@ -93,11 +112,13 @@ def check_initializations(cases, fit):
         group = initializations.setdefault(case['model_seed'], [])
         group.append(case)
     for group in initializations.values():
-        expected = ('continuous',) if fit['variant'] == 'long_synthetic' else ARMS
-        device.require(tuple(c['arm'] for c in group) == expected,
+        device.require(tuple(case_arm(c) for c in group) == arms(fit['variant']),
                        'Fitting seed does not have all registered coverage arms')
         device.require(len({c['pair_sha256'] for c in group}) == 1, 'Seed pair initialization differs')
-        if fit['variant'] != 'long_synthetic':
+        if fit['variant'] in p4_front_bn.VARIANTS:
+            device.require(len({digest(c['initialization']) for c in group}) == 1,
+                           'Front-end DomainBN arms require the exact same initial state')
+        elif fit['variant'] != 'long_synthetic':
             _, continuous, anchor = (c['initialization']['coverage'] for c in group)
             device.require(continuous['parameters'] == anchor['parameters']
                            and continuous['state_sha256'] == anchor['state_sha256'],
@@ -113,12 +134,26 @@ def check_observations(conditions):
                    'Expected seven ready fixed HongHu conditions')
 
 
-def check_reference(reg, cases, evidence, conditions, reference):
+def check_reference(reg, cases, evidence, conditions, reference, *, variant='real'):
     """Compare the new release and view records against the frozen 1500-step preflight."""
     check_observations(conditions)
-    device.require(evidence['s2048-k5']['release_sha256'] == EXPECTED_RELEASE_SHA
-                   and evidence['s2048-k5']['sequence_sha256'] == EXPECTED_SEQUENCE_SHA
-                   and evidence['s2048-k5'] == reference['exposure']['s2048-k5']
+    exposed = evidence['s2048-k5']
+    original = reference['exposure']['s2048-k5']
+    if variant == 'front_bn_real':
+        pins = reference['protected_files']
+        old_registration = read_pinned(Path(reference['registration']), pins[reference['registration']])
+        path = old_registration['exposure']['plan']
+        long_plan = read_pinned(Path(path), pins[path])
+        cohort, = [r for r in long_plan['cohorts'] if (r['support_seed'], r['k']) == ROLE[:2]]
+        device.require(digest(cohort['tile_sequence']) == EXPECTED_SEQUENCE_SHA
+                       and digest(cohort['tile_sequence'][:120]) == exposed['sequence_sha256'],
+                       'Front-end DomainBN study must replay the original 120-step prefix')
+        device.require(all(exposed[k] == original[k] for k in ('populations', 'first_all_classes_step')),
+                       'Front-end DomainBN support or selection population differs')
+    else:
+        device.require(exposed == original and exposed['sequence_sha256'] == EXPECTED_SEQUENCE_SHA,
+                       'Released HongHu exposure differs')
+    device.require(exposed['release_sha256'] == EXPECTED_RELEASE_SHA
                    and conditions == reference['observation_diagnostics'],
                    'Released HongHu support, sequence or seven conditions changed')
     old = {(c['model_seed'], c['arm']): c['initialization'] for c in reference['cases']
@@ -128,10 +163,29 @@ def check_reference(reg, cases, evidence, conditions, reference):
                    'Shared initialization or training-stride selection view differs')
 
 
-def release_pins(release, code, gpus, qualifications, execution):
+def release_pins(release, code, gpus, qualifications, execution, *, variant='real'):
     """Consume a separately authorized execution release and the old accepted 2400 evidence."""
     path = release['path']
     approval = read_pinned(Path(path), release['sha256'])
+    if variant == 'front_bn_real':
+        expected = dict(schema='wp05_front_domainbn_execution_release_v1', decision='approved',
+                        source_commit=code['commit'], source_hash=code['source_hash'], gpus=list(gpus),
+                        qualification_sha256=qualifications, execution=execution,
+                        planned_optimizer_updates=720, freeze_after=30, independent_endpoint=120,
+                        reference_sha256=LONG_PREFLIGHT_SHA)
+        device.require(set(approval) == expected.keys() | {'research_issue', 'independent_release'}
+                       and all(approval[k] == v for k, v in expected.items())
+                       and type(approval['research_issue']) is int and approval['research_issue'] > 0,
+                       'Separate 720-step front-end DomainBN execution release required')
+        independent = approval['independent_release']
+        device.require(set(independent) == {'path', 'sha256'}, 'Expected pinned independent role metadata')
+        roster = read_pinned(Path(independent['path']), independent['sha256'])
+        device.require(roster == {'schema': 'wp05_front_domainbn_independent_role_v1',
+                                  'approved_for_independent_development': True, 'scene': 'whu-honghu',
+                                  'minimum_points_per_class': 50, 'class_count': 22,
+                                  'assessment_step': 120, 'research_issue': approval['research_issue']},
+                       'Independent development roster approval differs')
+        return {path: release['sha256'], independent['path']: independent['sha256']}
     fields = {'schema', 'decision', 'source_commit', 'source_hash', 'research_issue',
               'gpus', 'qualification_sha256', 'execution', 'admission_scope',
               'admission_acceptance', 'planned_optimizer_updates'}
@@ -207,7 +261,7 @@ def registered_for_dispatch(scope, out):
     if fit is not None:
         device.require(Path(out).resolve() == Path(fit['execution']),
                        'Fitting scope has a different registered execution directory')
-        if fit['variant'] == 'real':
+        if real_variant(fit['variant']):
             device.require(fit['release'] is not None,
                            'A separate real fitting execution release is required; preflight is read-only')
 

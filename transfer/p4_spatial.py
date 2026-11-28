@@ -22,7 +22,7 @@ from research_runtime import code_snapshot, external_directory, hash_file, requi
 from train_spatial import SpatialConfig
 from transfer.g3_training import Scene, _forward, _optimizer, _update, state_hash
 from transfer import p4_three_arm_contract as three_arm
-from transfer import p4_coverage, p4_exposure, p4_guarded, p4_update_evidence as updates
+from transfer import p4_coverage, p4_exposure, p4_front_bn, p4_guarded, p4_update_evidence as updates
 
 TARGETS = {'paviaU', 'xuzhou', p4_guarded.SCENE}
 SOURCE_TASKS = TARGETS
@@ -354,6 +354,11 @@ def run_case(registration, index, out, until, code, *, coverage_arm=None, runtim
         lock = lease(out / '.worker.lock')
     with lock:
         fitting = runtime is not None and registration['full_budget_policy'] == three_arm.POLICY
+        bn_mode = runtime['case'].get('front_bn') if runtime is not None else None
+        if bn_mode is not None and (not fitting or coverage_arm != 'none' or steps != 120
+                                   or events != [30, 60, 90, 120] or bn_mode not in p4_front_bn.MODES):
+            raise ValueError('Front-end DomainBN requires the registered paired fitting scope')
+        bn_targets = p4_front_bn.modules(model, scene.dataset) if bn_mode is not None else {}
         model.training_config = {'spatial_p4_identity': identity, 'plan_hash': scene.plan['plan_hash'],
                                  'statistics_hash': scene.stats['statistics_hash'], 'initialization': init}
         resumed_from = None
@@ -385,6 +390,8 @@ def run_case(registration, index, out, until, code, *, coverage_arm=None, runtim
             np.random.seed(model_seed)
             cursor, trace, history, best = 0, [], [], None
         start = cursor
+        if bn_mode is not None:
+            p4_front_bn.verify(trace, bn_mode, bn_targets)
         resume_proof = None
         if fitting:
             resume_proof = {'state_sha256': resumed_from, 'cursor': cursor,
@@ -404,12 +411,13 @@ def run_case(registration, index, out, until, code, *, coverage_arm=None, runtim
             observation = view(tile) if view else None
             before = {n: p.detach().clone() for n, p in coverage_parameters.items()}
             update_start = timing.begin_update() if timing else None
+            frozen_norms = (bn_targets.values() if bn_targets and p4_front_bn.frozen(bn_mode, i+1) else ())
             if coverage is None:
                 loss = _update(model, scene, tile, local, config, optimizer, observation_view=observation)
             else:
                 loss, coverage_info = _update(model, scene, tile, local, config, optimizer,
                                               observation_view=observation, return_coverage_info=True,
-                                              **forward_options)
+                                              frozen_front_bn=frozen_norms, **forward_options)
             if timing:
                 update_end = timing.mark()
                 memory = timing.update_memory()
@@ -427,6 +435,10 @@ def run_case(registration, index, out, until, code, *, coverage_arm=None, runtim
                 trace[-1]['coverage'] = observed
             if audited:
                 trace[-1]['parameter_flags'] = recorder.take_step()
+            if bn_targets:
+                trace[-1]['front_bn'] = p4_front_bn.observation(bn_mode, i+1, bn_targets, model)
+                if frozen_norms and trace[-1]['front_bn']['buffers'] != trace[p4_front_bn.AFTER_STEP-1]['front_bn']['buffers']:
+                    raise ValueError('Frozen front-end DomainBN buffers changed')
             validation_start = timing.mark() if timing else None
             if i+1 in events:
                 metrics, scores = validation(model, scene, role['val'], val_ids, view, **forward_options)
@@ -456,6 +468,7 @@ def run_case(registration, index, out, until, code, *, coverage_arm=None, runtim
                     'train_peak_memory': memory})
         guard()
         if until == steps:
+            bn_receipt = p4_front_bn.verify(trace, bn_mode, bn_targets) if bn_targets else None
             reload_start = timing.mark() if timing else None
             model.load_state_dict(best['model'], strict=True)
             metrics, scores = validation(model, scene, role['val'], val_ids, view, **forward_options)
@@ -475,6 +488,8 @@ def run_case(registration, index, out, until, code, *, coverage_arm=None, runtim
             if runtime is not None:
                 report['runtime'] = runtime
                 report['coverage']['pair_sha256'] = runtime['case']['pair_sha256']
+            if bn_receipt is not None:
+                report['front_bn'] = bn_receipt
             if (out/'result.json').exists():
                 if read(out/'result.json') != report:
                     raise ValueError('Completed result differs')

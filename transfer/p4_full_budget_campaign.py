@@ -419,11 +419,11 @@ def accept(scope_path, sha, out, code):
             path = folder / 'audit.json'
             case_pins[str(path)] = hash_file(path)
             all_artifacts.update(row['artifact_pins'])
-            pairs.setdefault(case['pair_sha256'], []).append(case['arm'])
+            pairs.setdefault(case['pair_sha256'], []).append(three_arm.case_arm(case))
         if scope.get('fit') is None:
             expected_arms = ('none',) if scope.get('purpose') == registration.RECOVERY else registration.coverage.ARMS
         else:
-            expected_arms = ('continuous',) if scope['fit']['variant'] == 'long_synthetic' else three_arm.ARMS
+            expected_arms = three_arm.arms(scope['fit']['variant'])
         device.require(len(pairs) * len(expected_arms) == len(cases)
                        and all(arms == list(expected_arms) for arms in pairs.values()),
                        'Missing matched coverage arm at acceptance')

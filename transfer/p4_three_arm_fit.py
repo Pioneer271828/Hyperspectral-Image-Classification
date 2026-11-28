@@ -13,7 +13,7 @@ from transfer import p4_three_arm_contract as contract, p4_three_arm_review
 
 def prepare(parent, prior, out, execution, code, *, variant='real', classes=None, gpus=(), qualifications=(),
             reference=None, release=None):
-    synthetic = variant != 'real'
+    synthetic = not contract.real_variant(variant)
     fit = contract.contract(variant, classes)
     destination = batch.sibling(execution, parent)
     device.require(destination != Path(out).resolve() and not destination.exists(),
@@ -38,6 +38,8 @@ def main():
     prep.add_argument('--qualification', required=True, type=Path, action='append')
     prep.add_argument('--release', type=Path)
     prep.add_argument('--release-sha256')
+    prep.add_argument('--front-domainbn', action='store_true',
+                      help='Register the separate 720-step front-end DomainBN comparison')
     run = modes.add_parser('run')
     run.add_argument('--resume', action='store_true')
     accept = modes.add_parser('accept')
@@ -60,6 +62,7 @@ def main():
                        'Provide the separately reviewed fitting release and hash together')
         release = ({'path': str(args.release.resolve()), 'sha256': args.release_sha256} if args.release else None)
         path = prepare(args.parent, args.prior, args.registration_dir, args.execution_dir, code,
+                       variant='front_bn_real' if args.front_domainbn else 'real',
                        reference=args.reference, gpus=args.gpus, qualifications=args.qualification, release=release)
     else:
         scope, _ = registration.load(args.scope, args.scope_sha256, code)
