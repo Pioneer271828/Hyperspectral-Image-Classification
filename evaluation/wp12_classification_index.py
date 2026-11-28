@@ -12,8 +12,10 @@ import sys
 from tempfile import TemporaryDirectory
 
 from evaluation import wp12_classification_review as joint
+from evaluation import wp12_p4_long_archive as p4_long
 from evaluation import wp12_release_results as legacy
 from evaluation.classification_metrics import class_order, metrics_from_confusion
+from model.research_config import digest
 from research_runtime import code_snapshot, external_directory, hash_file, require_frozen_code, write_json
 
 
@@ -343,7 +345,77 @@ def added_evidence(receipts):
                            stream=stream["costs"], default=fp["production_default"], resumed=stream["resume_exact"]))
 
 
-def publish(runs, receipts, out, producer):
+def p4_fitting(archive):
+    audits, original, audit_pins = p4_long.load(archive)
+    axis = list(range(1, 23))
+    roster, rows, bands = {}, [], {}
+    for (seed, arm), audit in audits.items():
+        case = audit["case"]
+        roster[case["id"]] = dict(seed=seed, arm=arm, host=p4_long.HOST[seed],
+                                 selected_step=audit["selected_step"], actual_updates=audit["optimizer_updates"],
+                                 initial=audit["state_sha256"]["initial"], last=audit["state_sha256"]["last"],
+                                 selected=audit["state_sha256"]["selected"], audit_sha256=audit_pins[case["id"]],
+                                 first_training_loss=audit["fitting"]["train_loss"]["first"]["total"],
+                                 last_training_loss=audit["fitting"]["train_loss"]["last"]["total"],
+                                 initial_validation_nll=audit["fitting"]["validation_nll"]["first"],
+                                 last_validation_nll=audit["fitting"]["validation_nll"]["last"],
+                                 cost={key: original["cases"][case["id"]][key] for key in
+                                       ("train_wall_s", "audit_wall_s", "train_step_p50_ms", "train_step_p95_ms", "peak_cuda")})
+        for view in p4_long.CONDITIONS:
+            observation = audit["observations"][view]
+            graph_roster = [(g["tile"], g["bands"], g["metadata_sha256"]) for g in observation["graphs"]]
+            require(len(graph_roster) == len({row[0] for row in graph_roster}) == 10
+                    and all(p4_long.pin(row[2]) for row in graph_roster), "Incomplete validation view")
+            view_identity = digest(sorted(graph_roster))
+            require(bands.setdefault(view, view_identity) == view_identity, "Mixed spectral observation axes")
+            for head in HEADS:
+                saved = observation["heads"][head]
+                matrix = saved["confusion"]
+                metric = from_confusion(matrix, axis)
+                require(metric["n"] == 110 and saved["class_support"] == [5]*22
+                        and [row["n"] for row in metric["classes"]] == [5]*22
+                        and [row["recall"] for row in metric["classes"]] == saved["recall"]
+                        and all(equivalent(metric[key], saved[key]) for key in ("oa", "aa", "kappa", "macro_f1"))
+                        and saved["prediction_histogram"] == list(map(sum, zip(*matrix, strict=True)))
+                        and math.isfinite(saved["nll"]) and saved["nll"] >= 0,
+                        "Fitting metric or class counts differ from the frozen confusion table")
+                rows.append(dict(protocol="wp05_issue470_honghu_k5_scratch_three_arm",
+                                 scene="whu-honghu", split=audit["populations"]["val"]["sha256"],
+                                 seed=seed, support_seed=case["support_seed"], k=case["k"], class_ids=axis,
+                                 role="historical_development_validation_selected", actual_updates=audit["optimizer_updates"],
+                                 selection="first_minimum_training_stride_fused_validation_nll",
+                                 selected_step=audit["selected_step"], view=view, view_input_sha256=view_identity,
+                                 head=head, arm=arm, precision=case["protocol"], weight_family="wp05_issue470_three_arm",
+                                 weight=audit["state_sha256"]["selected"], initial_pair=case["pair_sha256"],
+                                 host=p4_long.HOST[seed], metrics=dict(metric, nll=saved["nll"]), confusion_matrix=matrix))
+    lookup = {(r["seed"], r["arm"], r["view"], r["head"]): r for r in rows}
+    allowed = {("continuous", baseline) for baseline in ("none", "anchor_only")}
+    pairs = []
+    for (candidate, baseline), seed, view, head in product(sorted(allowed), p4_long.SEEDS, p4_long.CONDITIONS, HEADS):
+        left, right = (lookup[seed, arm, view, head] for arm in (candidate, baseline))
+        require(all(left[key] == right[key] for key in ("host", "initial_pair", "view_input_sha256", "support_seed", "k")),
+                "Fitting pair host, input, initialization or supports differ")
+        pair = strict_pair(left, right, allowed)
+        net = [[a-b for a, b in zip(first, second, strict=True)]
+               for first, second in zip(left["confusion_matrix"], right["confusion_matrix"], strict=True)]
+        pairs.append(dict(pair, candidate=candidate, reference=baseline, view=view,
+                          identical_confusion=not any(map(any, net)),
+                          changed_confusion_cells=sum(value != 0 for row in net for value in row),
+                          kappa_delta=left["metrics"]["kappa"]-right["metrics"]["kappa"],
+                          macro_f1_delta=left["metrics"]["macro_f1"]-right["metrics"]["macro_f1"],
+                          nll_delta=left["metrics"]["nll"]-right["metrics"]["nll"]))
+    return rows, dict(scope="one_already_used_development_split", producer=p4_long.PRODUCER,
+                      input_receipts=dict(review=p4_long.REVIEW, acceptance=p4_long.ACCEPTED, hosts=p4_long.RECEIPTS),
+                      cases=roster, verified_historical_optimizer_updates=original["verified_updates"],
+                      validation_points=110, validation_points_per_class=5, distinct_split_repetitions=1,
+                      support_seed_repetitions=1, primary_conditions=original["primary_conditions"],
+                      protection=original["protection"], hypothesis_supported=original["hypothesis_supported"],
+                      original_comparisons=original["comparisons"], pairs=pairs,
+                      identical_confusions=sum(row["identical_confusion"] for row in pairs),
+                      pointwise_decision_agreement=None, independent_confirmation=None, new_real_updates=0)
+
+
+def publish(runs, receipts, out, producer, p4_archive=None):
     factorial, matches = joint_factorial(runs, receipts)
     light = lightweight(receipts)
     legacy_rows, legacy_coverage = native_results(receipts)
@@ -355,12 +427,17 @@ def publish(runs, receipts, out, producer):
     details = dict(schema="wp12_classification_batch2_v1", producer=producer, row_counts={k:len(v) for k,v in cohorts.items()},
         joint=matches, lightweight=light, wp07=conditional, spatial=geometry, known=rejection, added=added,
         legacy_coverage=legacy_coverage, global_ranking=None, new_query_reads=0, new_real_updates=0)
+    if p4_archive is not None:
+        cohorts["p4_fitting"], details["p4_fitting"] = p4_fitting(p4_archive)
+        details["row_counts"]["p4_fitting"] = len(cohorts["p4_fitting"])
     out.mkdir()
     outputs = {"summary.json": details, "index.json": dict(pins=PINS, legacy_joint=joint.RAW_PINS,
         tables={k:f"{k}.json" for k in cohorts}, retained_wp07_members=conditional["original_tables"],
         final_ranking="summary.json#joint.rank_by_precision",
         legacy_existing_tables="evaluation/wp12_classification_review.py and ingest_wp12_evidence.py",
         missing_means="unavailable or undefined in the authorized receipt; no ranking or imputation")}
+    if p4_archive is not None:
+        outputs["index.json"]["p4_fitting_source"] = details["p4_fitting"]["input_receipts"]
     outputs.update({f"{k}.json": v for k,v in cohorts.items()})
     for name,value in outputs.items():
         write_json(out / name, value)
@@ -372,19 +449,21 @@ def main(argv=None):
     parser.add_argument("--classification-index", required=True, action="store_true")
     for flag in ("runs", "receipts", "out"):
         parser.add_argument("--" + flag, required=True, type=Path)
+    parser.add_argument("--p4-fitting-archive", type=Path, help="Add the accepted HongHu #470 development fitting archive")
     parser.add_argument("--expected-commit", required=True)
     args = parser.parse_args(argv)
     code = code_snapshot()
     require_frozen_code(code)
     runs, receipts = args.runs.resolve(strict=True), args.receipts.resolve(strict=True)
     out = external_directory(args.out)
+    fitting = args.p4_fitting_archive.resolve(strict=True) if args.p4_fitting_archive else None
+    input_roots = (runs, receipts) if fitting is None else (runs, receipts, fitting)
     require(sys.platform == "linux" and code["commit"] == args.expected_commit and not out.exists()
-            and runs not in out.parents and receipts not in out.parents
-            and out not in runs.parents and out not in receipts.parents,
+            and all(out != root and root not in out.parents and out not in root.parents for root in input_roots),
             "Use the clean expected Linux checkout and a fresh output outside the archive roots")
     with TemporaryDirectory(prefix=".wp12-index-", dir=out.parent) as scratch:
         result = Path(scratch) / "result"
-        pins = publish(runs, receipts, result, code["commit"])
+        pins = publish(runs, receipts, result, code["commit"], fitting)
         require_frozen_code(code)
         result.rename(out)
     print(json.dumps(pins, sort_keys=True))
