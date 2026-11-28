@@ -113,8 +113,8 @@ def real_stage(root, out, preflight_pin, release, case, phase, code, gpu, *, int
     guarded = RealReleasedRun(root, preflight_pin, case, release, out, code, intake=intake)
     if gpu != guarded.physical_uuid:
         raise ValueError("Real sparse execution GPU must match the approved release")
-    if telemetry_only and (gpu is None or guarded.design != FIXED_RADIUS_DESIGN):
-        raise ValueError("Log-only CUDA resources are scoped to the fixed-radius comparison")
+    if telemetry_only and (gpu is None or (not guarded.engineering and guarded.design != FIXED_RADIUS_DESIGN)):
+        raise ValueError("Log-only CUDA resources require an approved engineering fixture or fixed-radius comparison")
     selected = guarded.case
     if (guarded.route == "full" and phase in ("prefix", "resume")) or (guarded.route == "split" and phase == "full"):
         raise ValueError("Phase differs from the released route")
@@ -344,7 +344,7 @@ def external_paired(root,out,code,args):
     print(json.dumps(output),flush=True)
 
 
-def main(argv=None, *, intake=None):
+def main(argv=None, *, intake=None, fixture_gpu_telemetry=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--runs", type=Path, required=True)
@@ -379,6 +379,8 @@ def main(argv=None, *, intake=None):
     parser.add_argument("--head-arm")
     parser.add_argument("--reference",action="store_true")
     args = parser.parse_args(argv)
+    if fixture_gpu_telemetry and (args.mode != "real-stage" or intake is None or args.gpu is None):
+        raise ValueError("Fixture CUDA telemetry requires a GPU and an engineering intake")
     code = code_snapshot()
     require_frozen_code(code)
     if args.expected_commit != code["commit"] or (args.gpu is not None and args.mode == "preflight"):
@@ -423,7 +425,8 @@ def main(argv=None, *, intake=None):
     elif real:
         pinned = {"path": args.preflight[0], "sha256": args.preflight[1]}
         release = {"path": args.release[0], "sha256": args.release[1]} if args.release else None
-        result = real_stage(root, out, pinned, release, args.case, args.phase, code, args.gpu, intake=intake)
+        options = {"telemetry_only": True} if fixture_gpu_telemetry else {}
+        result = real_stage(root, out, pinned, release, args.case, args.phase, code, args.gpu, intake=intake, **options)
     elif args.mode == "synthetic":
         out.mkdir()
         result = synthetic(root, out, code["commit"], args.gpu, paviau=args.paviau_engineering)

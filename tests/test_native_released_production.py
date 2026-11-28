@@ -53,7 +53,7 @@ class ProductionTests(TestCase):
                     cli.main(["--mode", "real-stage", "--runs", str(lane), "--out", str(out),
                         "--expected-commit", code["commit"], "--preflight", pin["path"], pin["sha256"],
                         "--release", release["path"], release["sha256"], "--case", case["id"],
-                        "--phase", phase, "--gpu", gpu], intake=intake)
+                        "--phase", phase, "--gpu", gpu], intake=intake, fixture_gpu_telemetry=True)
                 receipt = read(dev._pin(out / "completed.json"), lane)
                 self.assertEqual(receipt["updates"], 0)
                 states[route] = packet(receipt["checkpoint"], lane)
@@ -80,6 +80,12 @@ class ProductionTests(TestCase):
         mismapped["state"][0]["exp_avg"] = saved["state"][1]["exp_avg"]
         with self.assertRaisesRegex(ValueError, "moment layout"):
             cli.training.validate_adam(optimizer, mismapped, 1)
+
+    def test_fixture_telemetry_cannot_be_used_without_engineering_intake(self):
+        args = ["--mode", "real-stage", "--runs", "/unused", "--out", "/unused/out",
+                "--expected-commit", "unused", "--gpu", "unused"]
+        with self.assertRaisesRegex(ValueError, "requires a GPU and an engineering intake"):
+            cli.main(args, fixture_gpu_telemetry=True)
 
     def test_authorized_cli_runs_both_routes_and_retains_terminal_intent(self):
         torch.set_num_threads(1)
