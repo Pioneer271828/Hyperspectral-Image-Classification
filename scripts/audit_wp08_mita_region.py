@@ -76,6 +76,22 @@ def layout_negative(counts):
                 default_author_k25_rejected_for_five_regions=top_k_rejected)
 
 
+def released_validation_tiles(scene, record):
+    rows = [row for row in record["roles"] if row["role"] == "devval"]
+    ids = [row["id"] for row in rows]
+    if len(ids) != 5 or len(set(ids)) != 5:
+        raise ValueError("Only the released five development validation blocks are permitted")
+    members = []
+    for row in rows:
+        tile = scene.plan["tiles"][row["id"]]
+        # WP02 publishes devval inside the original training partition.
+        if (tile["id"] != row["id"] or tile["box"] != row["box"]
+                or row["partition"] != "train" or tile["partition"] != row["partition"]):
+            raise ValueError("Published WP02 development validation membership differs")
+        members.append(tile)
+    return members
+
+
 def load_frozen(root):
     root = Path(root).resolve(strict=True)
     pins = {name: dict(path=str(root/name), sha256=sha) for name, sha in REGISTERED.items()}
@@ -104,10 +120,7 @@ def load_frozen(root):
     native.eval()
     if state_hash(native) != packet["history"][endpoint["step"]-1]["state_hash"]:
         raise ValueError("Stored selected state or history differs")
-    members = [scene.plan["tiles"][row["id"]] for row in record["roles"] if row["role"] == "devval"]
-    if len(members) != 5 or any(tile["partition"] != "val" for tile in members):
-        raise ValueError("Only the released five development validation blocks are permitted")
-    return native, scene, members, endpoint
+    return native, scene, released_validation_tiles(scene, record), endpoint
 
 
 def graph_pin(graph):

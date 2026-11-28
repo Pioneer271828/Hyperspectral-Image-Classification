@@ -3,6 +3,7 @@
 import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 
 import torch
@@ -11,7 +12,7 @@ from model.checkpoint_io import save_model_checkpoint
 from model.graph_state import GraphState
 from model.research_config import digest
 from research_runtime import tensor_hash
-from scripts.audit_wp08_mita_region import layout_negative
+from scripts.audit_wp08_mita_region import layout_negative, released_validation_tiles
 from transfer.oss_a_mita_expert_reduction import ExpertReductionAttention, audit_copy, audit_identity, expert_reduction
 from transfer.region_message_attention import RegionMessageAttention, RegionMessageVCASAHGCN, load_region_message_checkpoint
 
@@ -140,6 +141,16 @@ class ExpertReductionTests(unittest.TestCase):
             fake = dict(identity,active_directions=["to_pixels"])
             with self.assertRaisesRegex(ValueError,"identity differs"):
                 audit_copy(restored,pin,fake,expected_sha256=digest(fake))
+
+    def test_released_devval_stays_inside_the_training_partition(self):
+        tiles = [dict(id=i, box=[0,1,i,i+1], partition="train") for i in range(5)]
+        scene = SimpleNamespace(plan={"tiles":tiles})
+        roles = [dict(tile, role="devval") for tile in tiles]
+        self.assertEqual(released_validation_tiles(scene, {"roles":roles}), tiles)
+        tiles[3]["partition"] = "test"
+        roles[3]["partition"] = "test"
+        with self.assertRaisesRegex(ValueError,"membership differs"):
+            released_validation_tiles(scene, {"roles":roles})
 
     def test_layout_counterexample_and_top_k_refusal(self):
         proof = layout_negative([0,1,5,6,7,8,9])
