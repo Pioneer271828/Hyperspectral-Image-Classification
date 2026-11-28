@@ -4,7 +4,7 @@ import argparse
 from collections import Counter
 from itertools import product
 import json
-from math import isclose
+from math import isclose, isfinite
 from pathlib import Path
 from statistics import fmean
 from struct import pack, unpack
@@ -49,17 +49,22 @@ def axis(cfg, scene):
 
 
 def selected_decisions(recorded, published):
-    require(all(recorded[key] == published[key] for key in ("val_loss","macro_oa","legacy_val_oa"))
+    require(all(recorded[key] == published[key] for key in ("macro_oa","legacy_val_oa"))
             and recorded["metrics"].keys() == published["metrics"].keys(), "Selected validation summary changed")
     nll = []
     for scene, roles in recorded["metrics"].items():
+        require(roles.keys() == published["metrics"][scene].keys(), "Selected observation roles changed")
         for role, heads in roles.items():
+            require(heads.keys() == published["metrics"][scene][role].keys(), "Selected trained heads changed")
             for head, values in heads.items():
                 final = published["metrics"][scene][role][head]
                 require(all(final[key] == values[key] for key in ("confusion","oa","aa","recall")),
                         "Selected training/validation decisions do not match the observed event")
                 nll.append(abs(final["nll"]-values["nll"]))
-    return dict(fields_with_nonzero_nll_rounding=sum(v != 0 for v in nll), max_abs_nll_rounding=max(nll))
+    scheduler_loss = published["val_loss"]-recorded["val_loss"]
+    require(all(map(isfinite,[scheduler_loss,*nll])), "Historical non-finite NLL")
+    return dict(fields_with_nonzero_nll_rounding=sum(v != 0 for v in nll), max_abs_nll_rounding=max(nll),
+                scheduler_loss_difference=scheduler_loss)
 
 
 def cohort(root, cfg, launch, splits, frozen):
