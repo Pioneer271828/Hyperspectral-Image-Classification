@@ -56,6 +56,9 @@ def test_registered_front_bn_matrix(tmp_path):
         assert evidence['fixed_endpoint_step'] == 120 and evidence['independent_confirmation'] is None
         assert evidence['hypothesis_supported'] is None and evidence['verified_training_updates'] == 720
         assert evidence['optimizer_updates'] == 0 and len(evidence['development_comparisons']) == 9
+        assert evidence['primary_conditions'] == ['training_stride']
+        assert evidence['protection']['focal_classes'] == [15, 21, 22]
+        assert all(len(row['recall_delta_pp']) == 22 for row in evidence['development_comparisons'])
         assert evidence['raw_gt_loaded'] is evidence['query_accessed'] is False
 
         def unexpected_dispatch(*args):
@@ -235,3 +238,25 @@ def test_front_bn_real_requires_separate_execution_release(tmp_path):
         write_json(approval, {**fields, **change})
         with pytest.raises(ValueError, match='Separate 720-step'):
             verify_release()
+
+
+def test_front_bn_reference_requires_original_120_step_prefix(tmp_path, monkeypatch):
+    sequence = [step % 3 for step in range(1500)]
+    plan = tmp_path / 'old-exposure.json'
+    original = tmp_path / 'old-registration.json'
+    write_json(plan, {'cohorts': [{'support_seed': 2048, 'k': 5, 'tile_sequence': sequence}]})
+    write_json(original, {'exposure': {'plan': str(plan)}})
+    monkeypatch.setattr(contract, 'EXPECTED_SEQUENCE_SHA', digest(sequence))
+    conditions = {name: {'status': 'ready', 'sampling': {'condition': name}} for name in contract.CONDITIONS}
+    reg = {'coverage': {'records': {'val': conditions['training_stride']['sampling']}}}
+    exposed = {'populations': {'train': 'fixed', 'val': 'fixed'}, 'first_all_classes_step': 3,
+               'release_sha256': contract.EXPECTED_RELEASE_SHA, 'sequence_sha256': digest(sequence[:120])}
+    role = {'support_seed': 2048, 'k': 5, 'method': 'scratch', 'model_seed': 64, 'arm': 'none',
+            'initialization': {'digest': 'fixed'}}
+    reference = {'registration': str(original), 'protected_files': {str(f): hash_file(f) for f in (original, plan)},
+                 'exposure': {'s2048-k5': {**exposed, 'sequence_sha256': digest(sequence)}},
+                 'observation_diagnostics': conditions, 'cases': [role]}
+    contract.check_reference(reg, [role], {'s2048-k5': exposed}, conditions, reference, variant='front_bn_real')
+    with pytest.raises(ValueError, match='original 120-step prefix'):
+        contract.check_reference(reg, [role], {'s2048-k5': {**exposed, 'sequence_sha256': digest(sequence[1:121])}},
+                                 conditions, reference, variant='front_bn_real')

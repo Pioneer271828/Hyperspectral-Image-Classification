@@ -31,7 +31,7 @@ def prepare(parent, prior, out, execution, code, *, variant='real', classes=None
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='mode', required=True)
-    prep = modes.add_parser('prepare', help='Freeze the real 9-case preflight or an approved launch')
+    prep = modes.add_parser('prepare', help='Freeze a real preflight or an approved launch')
     for key in ('parent', 'prior', 'reference', 'registration-dir', 'execution-dir'):
         prep.add_argument('--' + key, type=Path, required=True)
     prep.add_argument('--gpus', required=True, nargs='+')

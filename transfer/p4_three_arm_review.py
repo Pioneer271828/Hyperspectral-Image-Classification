@@ -131,6 +131,19 @@ def paired_outcomes(rows, *, train_support_per_class=5):
     return comparisons
 
 
+def front_bn_development_outcomes(rows):
+    cases = {(row['case']['model_seed'], row['case']['front_bn']): row for row in rows}
+    comparisons = []
+    for seed in contract.SEEDS:
+        control, treatment = (cases[seed, mode]['fit']['last']['val']['heads'] for mode in p4_front_bn.MODES)
+        for head in HEADS:
+            before, after = control[head], treatment[head]
+            comparisons.append({'seed': seed, 'head': head, 'nll_delta': after['nll'] - before['nll'],
+                'oa_delta_pp': 100 * (after['oa'] - before['oa']),
+                'recall_delta_pp': [100 * (new - old) for old, new in zip(before['recall'], after['recall'], strict=True)]})
+    return comparisons
+
+
 def review(scope_path, scope_sha, execution, acceptance_path, acceptance_sha, out, code):
     """Authenticate the full accepted matrix before publishing a fresh result."""
     from transfer import p4_full_budget_campaign as campaign, p4_full_budget_registration as registration
@@ -175,19 +188,14 @@ def review(scope_path, scope_sha, execution, acceptance_path, acceptance_sha, ou
                   'synthetic': scope['synthetic'], 'classes': fit['classes'], 'optimizer_updates': 0,
                   'verified_training_updates': sum(r['optimizer_updates'] for r in rows),
                   'last_step_selections': sum(row['fitting']['selected_is_last'] for row in rows),
-                  'primary_conditions': list(contract.UNSEEN), 'protection': contract.PROTECTION,
+                  'primary_conditions': fit['primary_conditions'], 'protection': fit['protection'],
                   'comparisons': comparisons,
                   'hypothesis_supported': (all(row['passed'] for row in comparisons.values())
                                            if fit['research_inference'] else None),
                   'rows': rows, 'raw_gt_loaded': False, 'query_accessed': False}
         if front_bn:
-            cases = {(r['case']['model_seed'], r['case']['front_bn']): r for r in rows}
             result.update(fixed_endpoint_step=120, independent_confirmation=None,
-                          development_comparisons=[
-                {'seed': seed, 'head': head,
-                 'nll_delta': cases[seed, p4_front_bn.FROZEN]['fit']['last']['val']['heads'][head]['nll']
-                              - cases[seed, p4_front_bn.CONTROL]['fit']['last']['val']['heads'][head]['nll']}
-                for seed in contract.SEEDS for head in HEADS])
+                          development_comparisons=front_bn_development_outcomes(rows))
         batch.check_pins(pins)
         require_frozen_code(code)
         out = batch.sibling(out, scope_path)

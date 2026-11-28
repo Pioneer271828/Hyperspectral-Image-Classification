@@ -33,6 +33,8 @@ EXPECTED_RELEASE_SHA = 'c0ce157d9e69854940bd9f245bb82309346690fd9ad46bf57f487b60
 EXPECTED_SEQUENCE_SHA = '4d3d89847c08eb1d0aef198349195895a7dc18bfecf81b1d4d898aa7eacec4db'
 PROTECTION = {'max_oa_aa_drop_pp': .5, 'max_small_recall_drop_pp': 2,
               'max_small_train_support': 25, 'minimum_positive_seeds': 2}
+FRONT_BN_PROTECTION = {'max_oa_drop_pp': 0, 'focal_classes': [15, 21, 22],
+                       'max_focal_recall_drop_pp': 2, 'minimum_positive_seeds': 2}
 
 
 def real_variant(variant):
@@ -57,9 +59,11 @@ def contract(variant, classes=None):
     else:
         device.require(classes in (None, 22), 'The full HongHu fitting clock requires 22 classes')
         classes = 22
+    front_bn = variant in p4_front_bn.VARIANTS
     return {'variant': variant, 'classes': classes, 'stops': list(STEPPING[variant][2]),
-            'conditions': list(CONDITIONS), 'primary_conditions': list(UNSEEN),
-            'selection_condition': 'training_stride', 'protection': dict(PROTECTION),
+            'conditions': list(CONDITIONS), 'primary_conditions': ['training_stride'] if front_bn else list(UNSEEN),
+            'selection_condition': 'training_stride',
+            'protection': dict(FRONT_BN_PROTECTION if front_bn else PROTECTION),
             'research_inference': variant == 'real', 'release': None, 'execution': None,
             'normalization': 'frozen_devtrain_minmax_selected_columns',
             'graph': 'learned_from_each_retained_view_with_original_coordinates'}
