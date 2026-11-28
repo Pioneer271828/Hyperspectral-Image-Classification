@@ -55,6 +55,10 @@ def main(argv=None):
         from evaluation.wp12_classification_index import main as classification_index
 
         return classification_index(argv)
+    if "--class-risk" in argv:
+        from evaluation.wp04_class_risk_archive import main as class_risk
+
+        return class_risk(argv)
     if "--wp07-end-to-end-review" in argv:
         from evaluation.wp12_wp07_reviewed_archives import main as wp07_end_to_end
 
