@@ -47,7 +47,7 @@
     "separation": "Same release, disjoint source prototype fitting from original devtrain; source validation splits at the parent block level. Only already released source labels."
   },
   "design": {
-    "heldout_search": "Among original devval whole-parent subsets, consider from one to three points per each known class, leave at least 23 points and two points per class in the calibration pool. Choose minimum |n-18|, then sum |class_count-2|, then lexicographic sorted parent IDs. One fixed evaluation set across models and seeds.",
+    "heldout_search": "Metadata-only feasibility found classes 4 and 7 each in a single original validation parent. Retain the original 23-point calibration minimum and two calibration points per each of all nine classes. Select whole parents by maximum supported evaluation classes, minimum |n-18|, minimum sum |class_count-2|, then sorted parent IDs. Unsupported evaluation classes stay absent. This supported-class comparison was fixed before any score or model forward.",
     "calibration_seeds": [
       64,
       512,
@@ -80,6 +80,7 @@
       "misclassified_known_rejections",
       "OS*_class_macro_recall_including_rejection",
       "known_macro_f1",
+      "supported_class_macro_report_with_full_axis_metrics_missing_if_unsupported",
       "per_class_recall_and_worst_class",
       "pairwise_decision_disagreement",
       "calibration_overlap",
