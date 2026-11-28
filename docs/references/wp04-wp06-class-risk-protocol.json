@@ -2,7 +2,7 @@
   "schema": "m4s2_class_risk_review_v1",
   "original": "Issue #135; NUM-2 #143; WP04/WP06 §19.5/§19.7",
   "scope": "retrospective read of sealed confusion counts and original train/dev validation receipts; no model or label/query payload",
-  "frozen_manifest_sha256": "7469ebb2553dd6566f196936d641f8e3ed3ea5eb486a3d46e65effb36bc1139f8",
+  "frozen_manifest_sha256": "7469ebb2553dd6566f196936d641f8e3ed3ea5eb486a3d46e65efb36bc1139f8",
   "scenes": {
     "paviaU": 9,
     "xuzhou": 9,

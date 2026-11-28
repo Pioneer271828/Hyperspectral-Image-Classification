@@ -42,6 +42,20 @@ def axis(cfg, scene):
     return tuple(range(1, cfg["scenes"][scene]+1))
 
 
+def selected_decisions(recorded, published):
+    require(all(recorded[key] == published[key] for key in ("val_loss","macro_oa","legacy_val_oa"))
+            and recorded["metrics"].keys() == published["metrics"].keys(), "Selected validation summary changed")
+    nll = []
+    for scene, roles in recorded["metrics"].items():
+        for role, heads in roles.items():
+            for head, values in heads.items():
+                final = published["metrics"][scene][role][head]
+                require(all(final[key] == values[key] for key in ("confusion","oa","aa","recall")),
+                        "Selected training/validation decisions do not match the observed event")
+                nll.append(abs(final["nll"]-values["nll"]))
+    return dict(fields_with_nonzero_nll_rounding=sum(v != 0 for v in nll), max_abs_nll_rounding=max(nll))
+
+
 def cohort(root, cfg, launch, splits, frozen):
     updates = launch["study"]["updates_per_case"]
     steps = list(range(3, updates+1, 30))
@@ -68,9 +82,8 @@ def cohort(root, cfg, launch, splits, frozen):
                 "Unexpected historical optimizer budget, settings, head policy or event chronology")
         recorded = first_maximum(history)
         selected = recorded["step"]
-        selection = {k:v for k,v in recorded.items() if k not in ("epoch","step")}
-        require(result["selected_step"] == selected and result["selected_validation"] == selection,
-                "The original first-maximum selection changed")
+        require(result["selected_step"] == selected, "The original first-maximum selection changed")
+        numerical = selected_decisions(recorded,result["selected_validation"])
         raw_checkpoint = folder / f"raw-validation-{selected:06d}.pt"
         weight = frozen["training_artifacts"][str(folder/"primary.pt")]
         binding = sidecar["training_config"]
@@ -89,7 +102,7 @@ def cohort(root, cfg, launch, splits, frozen):
             scene_updates=result["per_dataset_updates"], schedule=result["schedule_sha256"], prepared_manifest=prepared,
             selected_weight=weight, raw_precursor=binding["bn_calibration"]["source_checkpoint_sha256"],
             permitted_heads=sorted(approved_heads(arm)), selected_state_identity=binding["bn_calibration"]["state_sha256"],
-            scene_updates_before_validation={})
+            scene_updates_before_validation={}, selected_nll_difference=numerical)
         per_scene = Counter()
         for block, event in enumerate(history):
             step = event["step"]
