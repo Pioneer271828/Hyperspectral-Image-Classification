@@ -28,7 +28,7 @@ from transfer.native_scale_observation import forward
 
 
 PREFLIGHT = "61a5264dc021979803cda0d7bd279d9644f8a50505f256aeded876ab39a7b77d"
-HISTORICAL = "15c8aa397239f93b1510c806ebf5acbcf01624f27cc0e76649e0b5b535ba7ad"
+HISTORICAL = "15c8aa397239f93b1510c806ebf5acbcbf01624f27cc0e76649e0b5b535ba7ad"
 SEEDS = (64, 512, 2048)
 FACTORS = (1, 2, 4)
 CONTROLS = ("low_weight", *(f"random:{seed}" for seed in SEEDS))
