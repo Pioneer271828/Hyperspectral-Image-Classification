@@ -7,6 +7,7 @@ import json
 from math import isclose
 from pathlib import Path
 from statistics import fmean
+from struct import pack, unpack
 import sys
 from tempfile import TemporaryDirectory
 
@@ -32,6 +33,11 @@ def read_archive(root, name, sha256):
 def same(value, expected):
     return value is expected is None or (None not in (value, expected)
                                          and isclose(value, expected, rel_tol=0, abs_tol=1e-11))
+
+
+def historical_scene_oa(value):
+    # Legacy evaluate_performance divided the original per-scene correct and support counts in float32.
+    return unpack("f", pack("f", value))[0]
 
 
 def approved_heads(arm):
@@ -124,8 +130,10 @@ def cohort(root, cfg, launch, splits, frozen):
                                 and all(same(hit/n if n else None, value) for hit,n,value in
                                         zip(row.correct,row.support,saved["recall"],strict=True)), "Saved class integers or scores changed")
                         records[arm,seed,step,scene,role,head] = row
-            event_oa=fmean(records[arm,seed,step,scene,"val","fused"].oa for scene in splits)
-            require(same(event_oa,event["macro_oa"]), "The recorded selection score differs from same-event validation")
+            legacy_oa = {scene:historical_scene_oa(records[arm,seed,step,scene,"val","fused"].oa)
+                         for scene in splits}
+            require(legacy_oa == event["legacy_val_oa"] and same(fmean(legacy_oa.values()),event["macro_oa"]),
+                    "The recorded float32 selection score differs from same-event validation")
         metadata[name]["train_loss"] = dict(initial=fmean(row["loss"] for row in trace[:30]),
                                            final=fmean(row["loss"] for row in trace[-30:]),
                                            comparable_only_with_same_supervision=True)
