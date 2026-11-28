@@ -100,12 +100,14 @@ def pavia(project, sources, seeds):
     require(hash_file(capsule) == sources["capsule"], "Original PaviaU source capsule differs")
     models = {}
     with tarfile.open(capsule) as evidence:
-        index = json.loads(unpack_member(evidence, "index.json", sources["index"]))
+        index = json.loads(unpack_member(evidence, "index.json", sources["archive_index"]))
         for seed in seeds:
             name = f"paviaU-s{seed}-native"
             step = index["cases"][name]["selected"]
             require(step == sources["selected"], "Wrong selected PaviaU endpoint")
             pin = index["files"][f"execution/{name}/stages/{step:06d}/state.pt"]["sha256"]
+            require(pin == sources["previous_selected_checkpoints"][str(seed)],
+                    "Checkpoint differs from the historical portable restoration")
             data = unpack_member(evidence, "objects/" + pin, pin)
             state = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
             with torch.random.fork_rng(devices=[]):
