@@ -46,6 +46,9 @@ VARIANTS = {
 HISTORY = "wp02-wp05-wp06-spatial-20261119"
 HISTORY_SPEC = "354562ee401501d35804a6b309fc230f1354926b0e9ab5fae9625dd67b5df9d1"
 HISTORY_RESULT = "7f5a17bd808109efb6d7ce1cfe1c65c54846291989003558a0db0f37f6e7adb7"
+PAVIA_ROOT = "paper-a-external-pavia-20261127"
+PAVIA_REVIEW = "cf23ce22f97f6c7bc789e3bac7cc4c62f7c7fd6e7cfd3c702ac244342c953eab"
+PAVIA_PROBABILITIES = "91e261567694d2a04e856bef38c87e022d9f11d724ca8f2374605b10c56c5a27"
 MODES = ("subblock", "parent", "parent_buffer")
 WITNESS_DESIGNS = ((1, 5, 1), (5, 5, 1), (10, 5, 1), (1, 1, 2), (5, 5, 2))
 SEEDS = (512, 2048)
@@ -242,6 +245,38 @@ def existing_comparisons(root):
     return dict(nested_k=result, honghu_same_development_support_pairs=matched)
 
 
+def pavia_method_archive(root, geometry):
+    review = read(root, f"{PAVIA_ROOT}/full-review.json", PAVIA_REVIEW)
+    probabilities = read(root, f"{PAVIA_ROOT}/full-probabilities.json", PAVIA_PROBABILITIES)
+    check.require(review["probability_receipt_sha256"] == PAVIA_PROBABILITIES
+                  and review["registration_sha256"] == probabilities["registration_sha256"]
+                  and review["query_reads"] == probabilities["query_reads"] == 0
+                  and review["independent_spatial_confirmation"] is probabilities["confirmation"] is False
+                  and review["development_points"] == 45, "PaviaU method archive role differs")
+    rows, cost = {}, {}
+    endpoints = {(r["seed"],r["method"]):r for r in probabilities["cases"]}
+    for row in review["cases"]:
+        seed, method = row["seed"], row["method"]
+        joined = endpoints[seed,method]
+        check.require(row["native_probability_readback"] == joined
+                      and row["selected_metrics"]["confusion"] == joined["selected"]["confusion"]
+                      and row["selected_step"] == joined["selected"]["step"], "PaviaU probability readback differs")
+        scores = {}
+        for endpoint in ("selected", "last"):
+            archived = joined[endpoint]
+            metrics = check.score_confusion(archived["confusion"],9)
+            check.require([u["n"] for u in metrics["classes"]] == [5]*9
+                          and abs(metrics["oa"]-archived["oa"]) < 1e-12, "PaviaU class denominator differs")
+            scores[endpoint] = dict(step=archived["step"], nll=archived["nll"], **metrics)
+        rows[f"{seed}/{method}"] = scores
+        cost[f"{seed}/{method}"] = dict(checkpoint_bytes=row["checkpoint_bytes"],
+                                        historical_components=row["measured_components"])
+    check.require(len(rows) == len(endpoints) == 6
+                  and {seed for seed,_ in endpoints} == {64,512,2048}, "Incomplete PaviaU comparison")
+    return dict(independent_space=False, support_release=geometry["releases"]["512/K5"]["pin"],
+                scope="same_development_points_different_method_footprints_and_objectives", rows=rows), cost
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=Path, required=True)
@@ -268,10 +303,13 @@ def main():
     atlas = {scene:geometry(root,scene,spec) for scene in BANKS}
     frozen = replay_metrics(root,specification=spec)
     contrast = existing_comparisons(root)
+    contrast["pavia_method"], pavia_cost = pavia_method_archive(root, atlas["paviaU"])
     if type(frozen["cost"]) is not dict:
         raise ValueError("Invalid historical cost receipt")
     members = {"geometry.json":atlas, "support-metrics.json":frozen["metrics"],
-               "comparison.json":contrast, "historical-cost.json":frozen["cost"]}
+               "comparison.json":contrast, "historical-cost.json":{
+                   "support_only":frozen["cost"],"pavia_methods":pavia_cost},
+               "historical-honghu-admission.json":spec["honghu_feasibility"]}
     out.mkdir()
     for name,data in members.items():
         text = json.dumps(data, sort_keys=True, indent=2, allow_nan=False)+"\n"
