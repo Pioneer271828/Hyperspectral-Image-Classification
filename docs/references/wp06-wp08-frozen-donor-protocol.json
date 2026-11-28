@@ -1,0 +1,90 @@
+{
+  "schema": "wp06_wp08_frozen_donor_v1",
+  "plan_sections": [
+    "主§16.3及§12",
+    "实施§19.7及§19.9"
+  ],
+  "sources": {
+    "paviaU": {
+      "bank": "9bdf53a87354cfe1e1b97b0f9931397ce680691ac79e619352ab0e882e77d929",
+      "publication": "54c87a5f5d4a84bc4d6e4055dbf8874f6333874dce7a01d82d79a66488073c8a4",
+      "capsule": "dd91359a38dd86509d4c6c917e5c10e661e650b1345b044fbf7ac00ff46deb0e",
+      "index": "c64f42c93e959c29598b17551dd264574f6beaab7ede7ac667183570e6e96c81",
+      "selected": 1200,
+      "graph_scale": 50,
+      "focus": [
+        3,
+        5,
+        7,
+        9
+      ],
+      "history_deletion": "15c8aa397239f93b1510c806ebf5acbcbf01624f27cc0e76649e0b5b535ba7ad",
+      "history_deletion_baseline": "bf64734e2d45849d5ac320243c221f8e3dba5141b1f5ecfee304241519d725c1"
+    },
+    "xuzhou": {
+      "bank": "c877232e6cc38e3f8be37eb1b147d69a7253edbeb665f98e5b8cd6acb8e5cb17",
+      "preflight": "929f53389dd8ad67c91bbe003eef8fbe49a4a9eaf8c7ebd3125ae1e0ea385ea8",
+      "selected": 62,
+      "graph_scale": 16,
+      "focus": [
+        5,
+        6
+      ],
+      "checkpoint_archives": {
+        "64": "45d7e77c70e87037ea38639cabbc34d4c56ad42bf0b5e82b11ad2732a9d789cd",
+        "512": "fbfc5227efca494a613fc1e62c895185b8e722e41d0749395fddd196c05220d60",
+        "2048": "655208f15ca6ebefe9dbc116f42383c1b313dddea224b754a3cc5e9bbb4994d8d"
+      },
+      "history_scale_heads": "0424a323b7c79c9f4a068dc0752fe462a473c9b4bca1145c813eeea2f1b27f21",
+      "history_scale_cases": "c6f324808ca56ccb6c36b3a0c48f0ed1d283e5ea8f22af279175d84ca0f0aa31"
+    }
+  },
+  "seeds": [
+    64,
+    512,
+    2048
+  ],
+  "only_role": "devval",
+  "only_view": "full",
+  "only_factor": 1,
+  "matching": {
+    "point_roster": "all originally released devval labeled points, seed-reused; no outcome-based selection",
+    "assignment": "actual soft Q for exposure and positive reach; hard dominant region only for physical geometry and already released point provenance",
+    "graph": "positive second-stage A[receiver,sender] to any positive Q region of the target point",
+    "donor": "same block and role; same third-region vector for the matched reachable and unreachable inputs",
+    "minimum_source_centroid_distance_pixels": 8,
+    "minimum_dominant_footprint_clearance_chebyshev": 4,
+    "distance_band_width_pixels": 4,
+    "maximum_dominant_area_ratio": 1.5,
+    "maximum_gap_between_source_to_donor_distances_pixels": 4,
+    "order": "distance discrepancy, relative dominant area discrepancy, then source and donor node IDs; select one triple per point before inspecting outcome or donor point labels",
+    "limits": "retain unmatched and no-path counts; no caliper widening or node guess after observing output"
+  },
+  "controls": {
+    "insertion": "replace one post-stage1 regional vector; freeze native Q and A2 values, local tensors, parameters, normalization and CNN",
+    "closed": "remove only source-to-target-Q message entries from stage2 with other edge weights unchanged; compare replacement to original on the same closed graph",
+    "local_sham": "explicit self-copy of the dominant target-region feature",
+    "closed_and_no_path_absolute_logit_tolerance": 0.000001
+  },
+  "evidence": {
+    "class_support": "focus recalls use known point labels only. Region source/donor label support is descriptive iff at least one published dominant point and no conflicting published labels. Predictions are excluded from matching.",
+    "useful_signal": "require same-weight remote intervention, stable controls, correct-to-wrong loss or correct-class margin reduction with a class-incongruent supported donor; descriptive and never extrapolate if fewer than 3 unique matched points in at least 2 blocks per class",
+    "no_optimization_or_gt_or_query": true
+  },
+  "inheritance": {
+    "published_region_substitution": "PaviaU selected1200 three seeds previously changes raw 2x2 region before recomputing Q/A; this assay is after first graph stage on fixed Q/A.",
+    "matched_deletion": "PaviaU selected1200, 25/51 strict blocks previously; same checkpoint and same roster required before joining",
+    "scale": "Xuzhou fixed scale16 radius1/2 originally train matched initialization and dev points; donors use only frozen radius1; radius2 archive is a separate fitted condition",
+    "other": "Historical Xuzhou R3 to XRegion whole-scene probes, earlier donors and scale100 radius experiments have distinct checkpoint/input identities"
+  },
+  "reference": {
+    "prior_issues": [
+      355,
+      407,
+      445,
+      449,
+      498
+    ],
+    "source": "Reuse project's existing native graph stage, Q broadcast, and role guard; Topping v4 §2.2 and exact author code/license reviewed in wp06-controlled-signal-review.json. No external implementation."
+  }
+}
