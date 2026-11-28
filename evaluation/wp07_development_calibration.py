@@ -121,7 +121,8 @@ def score_panel(rows, classes):
             need(close(total, fsum(array[indices])), "Independent score sums disagree")
             values[name] = total / count if count else None
         return dict(n=count, correct=hits, oa=hits / count if count else None,
-                    high_confidence_errors=high_errors, **values)
+                    high_confidence_errors=high_errors,
+                    max_confidence=float(confidence[indices].max()) if count else None, **values)
 
     by_bin = [summarize(np.flatnonzero(bins == i)) for i in range(10)]
     by_class = {str(i + 1): summarize(np.flatnonzero(labels == i)) for i in sorted(set(truth))}
@@ -212,32 +213,60 @@ def fine16(attribution, original, pairs, tables):
         need(key not in captures, "Duplicate coefficient capture")
         captures[key] = saved
     sources = []
+    band_descriptors = known(attribution / "capture-v2-output/band-descriptors.json")
     for scene in ("paviaU", "xuzhou"):
         plan = known(original / scene / "pair/plan.json")
         need(not (plan["query_accessed"] or plan["raw_gt_loaded"]), "Wrong original fine16 role")
         indexed = unique(plan["cases"], lambda case: (case["seed"], case["arm"]))
+        band_positions = {}
+        for band in BANDS:
+            descriptor = band_descriptors[f"{scene}/{band}"]
+            positions = descriptor["original_positions"]
+            need(len(positions) == descriptor["actual_band_count"] and positions == sorted(set(positions)),
+                 "Archived band descriptor is malformed")
+            band_positions[band] = positions
+        need(band_positions[BANDS[0]][::2] == band_positions[BANDS[1]],
+             "Archived retained band identities changed")
         fixed_roster = None
         for seed in SEEDS:
             captured = captures[scene, seed]
             need(captured["checkpoint_model_optimizer_RNG_unchanged"] and captured["optimizer_updates"] == 0,
                  "Frozen weights changed")
-            panels, provenance, metrics = {}, {}, {}
+            panels, provenance, metrics, exposure_contract = {}, {}, {}, []
             for arm in ("content", "mean"):
                 case = indexed[seed, arm]
-                endpoint = known(Path(case["destination"]) / "independent.json")
+                destination = Path(case["destination"])
+                endpoint = known(destination / "independent.json")
+                complete = json.loads((destination / "completed.json").read_bytes())
+                spec = json.loads(pinned(destination / "registration.json", complete["registration"]["sha256"]))
                 need(endpoint["case"] == case["id"] and endpoint["independent_process_replay"]
-                     and endpoint["selected_step"] == case["updates"]
+                     and endpoint["selected_step"] == case["updates"] == complete["selected"] == spec["steps"]
+                     and complete["phase"] == "completed" and complete["updates"] == 0
+                     and (spec["seed"], spec["arm"], spec["registered_graph_scale"]) == (seed, arm, 16)
+                     and not spec["synthetic"] and spec["source_state"] == endpoint["source_state"]
                      and endpoint["training_exposures_per_class"] == [10] * 9
                      and not any(endpoint[k] for k in ("audit_optimizer_updates", "query_accessed", "raw_gt_loaded")),
                      "Wrong selected development model, update budget or exposure")
+                if arm == "content":
+                    need(complete["checkpoint"] == captured["checkpoint"]
+                         and complete["registration"] == captured["registration"],
+                         "Coefficient intervention is bound to another model")
+                exposure_contract.append((
+                    [(r["step"], r["tile"], r["band"], r["factor"]) for r in spec["training"]],
+                    [(r["tile"], r["band"], r["factor"]) for r in spec["validation"]],
+                    spec["source_state"],
+                ))
                 selected = endpoint["endpoints"]["selected"]
                 panels[arm] = selected["original_point_predictions"]
                 metrics[arm] = selected["metrics"]
-                provenance[arm] = dict(state=endpoint["source_state"], updates=case["updates"],
+                provenance[arm] = dict(initial_state=endpoint["source_state"],
+                                       checkpoint_sha256=complete["checkpoint"]["sha256"], updates=case["updates"],
                                        selected_step=endpoint["selected_step"])
-            need(provenance["content"]["updates"] == provenance["mean"]["updates"],
-                 "Fine16 training budgets differ")
+            need(provenance["content"]["updates"] == provenance["mean"]["updates"]
+                 and exposure_contract[0] == exposure_contract[1],
+                 "Fine16 initial state, training budget, exposure or validation order differs")
             sources.append(dict(scene=scene, seed=seed, preflight=plan["preflight"]["sha256"],
+                                band_counts={key: len(value) for key, value in band_positions.items()},
                                 frozen_content_state=captured["checkpoint_state"], **provenance))
             panels["fixed_mean"] = captured["points"]
             metrics["fixed_mean"] = captured["metrics"]
