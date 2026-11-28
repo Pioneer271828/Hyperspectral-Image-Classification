@@ -49,7 +49,7 @@ def _publish(path, write):
 
 @contextmanager
 def open_stream(root, runtime, *, commit, fixture, threshold, min_coverage, heavy_budget,
-                decision="adaptive", seed=None, release=None):
+                decision="adaptive", seed=None, release=None, execution=None):
     if type(min_coverage) not in (int, float) or not 0 <= min_coverage <= 1:
         raise ValueError("Invalid frozen coverage boundary")
     if decision in ("adaptive", "hash_direct"):
@@ -76,6 +76,11 @@ def open_stream(root, runtime, *, commit, fixture, threshold, min_coverage, heav
         "threshold": threshold, "min_coverage": min_coverage, "heavy_budget": heavy_budget,
         "budget_kind": budget_kind, "decision": decision, "seed": seed, "release": release,
     }
+    if execution is not None:
+        if (set(execution) != {"physical_uuid", "protocol", "graph_checks"}
+                or runtime.device.type != "cuda" or execution["graph_checks"] != runtime.graph_checks):
+            raise ValueError("Invalid CUDA stream execution identity")
+        policy["execution"] = dict(execution)
     with (root / ".lock").open("ab") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -202,6 +207,10 @@ class Stream:
         return {**row, "replayed": False, "response_ms": (perf_counter_ns() - started) / 1e6}
 
     def _execute(self, request, decision, allow_full, fault):
+        if "execution" in self.policy and request.x.device.type == "cpu":
+            from inference.wp11_frozen_deployment import place_requests
+
+            request, = place_requests([request], self.runtime.device)
         options = dict(min_coverage=self.policy["min_coverage"],
                        faults={request.key: fault} if fault is not None else None, allow_full=allow_full)
         if decision == "adaptive":

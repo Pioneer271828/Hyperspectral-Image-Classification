@@ -114,7 +114,7 @@ def clock_ms(start):
 
 class Runtime:
     def __init__(self, *, device, full=None, light=None, identity=None, graph_policy="rebuild",
-                 full_loader=None, partition="native"):
+                 full_loader=None, partition="native", graph_checks="reference"):
         self.device=torch.device(device)
         if self.device.type == "cuda" and self.device.index is None:
             self.device = torch.device("cuda", torch.cuda.current_device())
@@ -125,6 +125,12 @@ class Runtime:
                 or (full is None and full_loader is None))):
             raise ValueError("M3 partition deployment requires a full CPU/CUDA path and rebuilt graphs")
         self._partition = partition
+        if graph_checks not in ("reference", "grouped") or (graph_checks == "grouped" and (
+                self.device.type != "cuda" or partition != "native" or graph_policy != "rebuild"
+                or (full is None and full_loader is None))):
+            raise ValueError("Grouped graph checks require rebuilt native CUDA full deployment")
+        self.graph_checks = graph_checks
+        self.graph_check_counts = Counter()
         self._run_lock = Lock()
         if full_loader is not None:
             if (not callable(full_loader) or full is not None or graph_policy != "rebuild"
@@ -240,8 +246,12 @@ class Runtime:
             if self.device.type=="cuda":
                 event=(torch.cuda.Event(enable_timing=True),torch.cuda.Event(enable_timing=True))
                 event[0].record()
-            result = (load(features, *args, **kwargs) if self.partition == "native"
-                      else self._partition_graph(builder, load, request, features, *args, **kwargs))
+            if self.partition != "native":
+                result = self._partition_graph(builder, load, request, features, *args, **kwargs)
+            elif self.graph_checks == "grouped":
+                result = self._native_graph(builder, load, features, *args, **kwargs)
+            else:
+                result = load(features, *args, **kwargs)
             if event is None:
                 graph_clock.append(clock_ms(started))
             else:
@@ -268,6 +278,25 @@ class Runtime:
         if isinstance(self.full,ConditionalMultiscaleVCASAHGCN):
             return self.full.partition_bands(req.meta)
         return nullcontext()
+
+    def _native_graph(self, builder, original, features, scale, *, assignment_mode="learned",
+                      adjacency_mode="learned", graph_state=None):
+        options = dict(assignment_mode=assignment_mode, adjacency_mode=adjacency_mode)
+        if graph_state is not None:
+            options["graph_state"] = graph_state
+        from inference import fp32_graph_checks as grouped
+
+        if grouped.applicable(builder, features, assignment_mode, adjacency_mode, graph_state):
+            try:
+                result = grouped.build(builder, features, scale)
+            except grouped.GroupedGraphUnavailable:
+                self.graph_check_counts["backend_fallback"] += 1
+            else:
+                self.graph_check_counts["grouped"] += 1
+                return result
+        else:
+            self.graph_check_counts["unsupported_fallback"] += 1
+        return original(features, scale, **options)
 
     def _light(self, request, stats):
         if self.light is None or not request.known:

@@ -221,7 +221,7 @@ def run_precision_scan(runtime, requests, optimized_layer=None):
 
 
 def execute(root, expected, out, code, *, requested=None, partition="native", gpu=None, provider=None,
-            cuda_pointwise_proof=None, cuda_pointwise_variant="reference"):
+            cuda_pointwise_proof=None, cuda_pointwise_variant="reference", graph_checks="reference"):
     root = root.resolve(strict=True)
     out = _new_output(out)
     if out.is_relative_to(root):
@@ -232,6 +232,9 @@ def execute(root, expected, out, code, *, requested=None, partition="native", gp
     _, plan = read_source(root/"source-plan.json", expected)
     requests = read_requests(root, plan)
     requested, arm, reason = _choice(plan, requested, partition, gpu, provider)
+    if graph_checks != "reference" and (requested != "fp32" or gpu is None or partition != "native"
+                                        or cuda_pointwise_proof is not None):
+        raise ValueError("Grouped graph checks require an explicit native CUDA FP32 route")
     if (cuda_pointwise_variant not in CUDA_POINTWISE_VARIANTS
             or (cuda_pointwise_variant != "reference" and cuda_pointwise_proof is None)):
         raise ValueError("A qualified explicit proof is required for the optimized CUDA pointwise variant")
@@ -259,10 +262,13 @@ def execute(root, expected, out, code, *, requested=None, partition="native", gp
             model, package = (_load(root, plan, which, provider, cuda_pointwise=True,
                                     cuda_variant=cuda_pointwise_variant) if cuda_integer
                               else _load(root, plan, which, provider))
-            runtime = Runtime(device=device, full=model, partition=partition)
+            runtime = Runtime(device=device, full=model, partition=partition, graph_checks=graph_checks)
             checked = model.get_submodule(LAYER_ORDER[0]) if cuda_integer and cuda_pointwise_variant == "optimized" else None
             load_ms.append(clock_ms(load_start))
-            return run_precision_scan(runtime, requests, checked), package
+            result = run_precision_scan(runtime, requests, checked)
+            if graph_checks != "reference":
+                result.update(graph_checks=graph_checks, graph_check_counts=dict(runtime.graph_check_counts))
+            return result, package
 
         cuda_integer = cuda_pointwise_proof is not None and arm == "qat-first"
         try:
