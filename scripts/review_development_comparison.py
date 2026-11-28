@@ -19,28 +19,28 @@ from transfer.development_blocks import sample_identity
 
 
 BANKS = {
-    "xuzhou": ("wp02-bank-xuzhou03.json", "8345449bd1a121672816bc23232587b20490e247f2885551b5c1e7699fbe154c2"),
+    "xuzhou": ("wp02-bank-xuzhou03.json", "8345449bd1a121672816bc23232587b20490e247f2885551b5c1e769fbe154c2"),
     "paviaU": ("wp02-paviau-bank-nov18.json", "54c87a5f5d4a84bc4d6e4055dbf8874f633874dce7a01d82d79a66488073c8a4"),
-    "whu-honghu": ("wp02-bank-honghu03.json", "87c47c0eb04c3e93ec91b00c11ca0606266d41495a1550cd41675248842e52286"),
+    "whu-honghu": ("wp02-bank-honghu03.json", "87c47c0eb04c3e93ec91b00c11ca0606266d41495a1550cd4167524842e52286"),
 }
 VARIANTS = {
     "xuzhou": ("p4-spatial-dev-curator01/xuzhou-", {
-        (512, 1): "f09db6cf1028804ded5794ce8849557e4a9e808c4d5552ef7c0e9ca6d66f6c5b1",
-        (512, 5): "9268492d0fff44600e3f09ff423b5c01e6bb2347469bf1d78f3b58a344c9d2518",
-        (2048, 1): "f522bd9d0780247f566dc131647ff7e9b6d0cce50666d8903240875f6f54a3745",
-        (2048, 5): "4827bc38fdff26b40c5f3b89e619981d6015d8fe7dce9272dfe5f5e1700559482",
+        (512, 1): "f09db6cf1028804ded5794ce884957e4a9e808c4d5552ef7c0e9ca6d66f6c5b1",
+        (512, 5): "9268492d0fff44600e3f09ff423b5c01e6bb2347469bf1d78f3b58a34c9d2518",
+        (2048, 1): "f522bd9d0780247f566dc131647f7e9b6d0cce50666d8903240875f6f54a3745",
+        (2048, 5): "4827bc38fdff26b40c5f3b89e61981d6015d8fe7dce9272dfe5f5e1700559482",
     }),
     "paviaU": ("p4-spatial-role-curator01/paviaU-", {
-        (512, 1): "ba5614f5bc16059855be0089e8fbba0c6b7781cdeba97cf45e73797f05e23e9bf",
+        (512, 1): "ba5614f5bc16059855be0089e8fba0c6b7781cdeba97cf45e73797f05e23e9bf",
         (512, 5): "173686d110d46c73c43e84d3d412afce4bc3bbae08df40f8efc11d552274e2f0",
-        (2048, 1): "91cc49ac8d311bf5666e4412f66da2c72a86456c746ef69763f36f7578affb661",
-        (2048, 5): "02f3f32755b2279ef7bd0be9a0cc366f10fc7206e3e4ff7437fab4e861e3ca9a1",
+        (2048, 1): "91cc49ac8d311bf566e4412f66da2c72a86456c746ef69763f36f7578affb661",
+        (2048, 5): "02f3f32755b2279ef7bd0be9a0c366f10fc7206e3e4ff7437fab4e861e3ca9a1",
     }),
     "whu-honghu": ("wp02-honghu-guarded-roles01/", {
-        (512, 1): "74b9725b59f27ece165ada041a09fad9eec842221a4cecf94201c49934bf442d4",
+        (512, 1): "74b9725b59f27ece165ada041a09fad9ec842221a4cecf94201c49934bf442d4",
         (512, 5): "262595da6af511c9c385f326d009e4827005d8215b946e597e8dce2a488ae6ac",
-        (2048, 1): "b4e2700616054fffcb0d8ea43fcc538aa71227a3e0eafdc3474dd831ad3d6df1b",
-        (2048, 5): "c0ce157d9e69854940bd9f245bb823099346690fd9ad46bf57f487b606cbf033f",
+        (2048, 1): "b4e2700616054fffcb0d8ea43fcc538a71227a3e0eafdc3474dd831ad3d6df1b",
+        (2048, 5): "c0ce157d9e69854940bd9f245bb82309346690fd9ad46bf57f487b606cbf033f",
     }),
 }
 HISTORY = "wp02-wp05-wp06-spatial-20261119"
