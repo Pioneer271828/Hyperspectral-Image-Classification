@@ -51,6 +51,10 @@ def main(argv=None):
         return publish_cli(argv)
     if "--classification-cost-review" in argv:
         return classification_cost_review(argv)
+    if "--classification-index" in argv:
+        from evaluation.wp12_classification_index import main as classification_index
+
+        return classification_index(argv)
     if "--wp07-end-to-end-review" in argv:
         from evaluation.wp12_wp07_reviewed_archives import main as wp07_end_to_end
 
