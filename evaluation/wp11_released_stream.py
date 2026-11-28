@@ -1,0 +1,132 @@
+"""Serve admitted Paper C development views one arrival at a time."""
+
+import io
+import json
+from pathlib import Path
+import sys
+from time import perf_counter_ns
+
+import torch
+
+from inference.wp11_call_budget import (
+    LAZY_PIN, PINS, authenticated, normalized_parent, original_statistics, original_view, pin_named,
+    publish_models, published_axes, require,
+)
+from inference.wp11_frozen_deployment import open_runtime, read_inputs, sha
+from inference.wp11_online import open_stream
+from model.research_config import digest
+from research_runtime import require_frozen_code, tensor_hash
+from transfer.container_runtime import training_container_kind
+
+SCOPE = "paper_c_s2036_original_development_image_only"
+AXES = "164dbcc35c4b83be4fbfa4d7a2f91f4fb291d0d3e231f1524110da028aefe005"
+MODES = ("fixed_light", "fixed_full", "hash_direct")
+
+
+def archives(case):
+    setup, contract = (json.loads(authenticated(case / (name + ".json"), PINS[name]))
+                       for name in ("setup", "contract"))
+    require(contract["normalization"] == "checkpoint_original" and not contract["confirmation"]
+            and contract["frozen_model_seed"] == 2036 and contract["original_method"] == "source_pretrained_full_finetune",
+            "Release requires the original admitted development case")
+    return setup, contract
+
+
+def axes_identity(axes):
+    return digest({key: [tensor_hash(coordinates), tensor_hash(waves), scale]
+                   for key, (coordinates, waves, scale) in axes.items()})
+
+
+def prepare_release(case, lazy_root, out):
+    """Stage model bytes and small input descriptors outside the arrival window."""
+    setup, contract = archives(case)
+    _, lazy = read_inputs(lazy_root, LAZY_PIN)
+    axes = published_axes(lazy)
+    require(axes_identity(axes) == AXES, "Unexpected admitted geometry")
+    files, states = publish_models(contract, setup, out)
+    torch.save(axes, out / "axes.pt")
+    files["axes.pt"] = sha(out / "axes.pt")
+    release = dict(schema=1, purpose=SCOPE, setup_pin=PINS["setup"], contract_pin=PINS["contract"],
+                   geometry_pin=AXES, files=files, states=states)
+    path = out / "release.json"
+    with path.open("x", encoding="utf-8") as file:
+        json.dump(release, file, sort_keys=True, allow_nan=False)
+        file.write("\n")
+    return sha(path)
+
+
+class ReleasedObservations:
+    def __init__(self, case, stage, expected):
+        self.setup, contract = archives(case)
+        self.release = json.loads(authenticated(stage / "release.json", expected))
+        release = self.release
+        require(set(release) == {"schema", "purpose", "setup_pin", "contract_pin", "geometry_pin", "files", "states"}
+                and release["schema"] == 1 and release["purpose"] == SCOPE
+                and release["setup_pin"] == PINS["setup"] and release["contract_pin"] == PINS["contract"]
+                and release["states"] == self.setup["models"] and release["geometry_pin"] == AXES
+                and set(release["files"]) == {"axes.pt", "full.pt", "full.json", "light.pt"},
+                "Unapproved deployment release")
+        for member, source in (("full.pt", "model.pt"), ("full.json", "model.pt.json")):
+            require(release["files"][member] == pin_named(contract["model_pins"], source)[1],
+                    "Release changed the authorized full model")
+        data = authenticated(stage / "axes.pt", release["files"]["axes.pt"])
+        self.axes = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+        require(axes_identity(self.axes) == AXES, "Deployment descriptors differ")
+        self.statistics = original_statistics(self.setup)
+        self.permitted = {row["key"]: row for row in self.setup["requests"]}
+
+    def request(self, key):
+        if not isinstance(key, str) or key not in self.permitted:
+            raise ValueError("Request is outside the admitted development observation release")
+        item = self.permitted[key]
+        parent = item["parent"]
+        axes = self.axes[parent]
+        values = normalized_parent(self.setup, parent, axes, self.statistics)
+        return original_view(item, axes, values)
+
+
+def elapsed(start):
+    return (perf_counter_ns() - start) / 1e6
+
+
+def emit(row):
+    print(json.dumps(row, sort_keys=True, allow_nan=False), flush=True)
+
+
+def main(args, code, out):
+    if training_container_kind() != "lxc" or torch.cuda.is_available() or not out.is_relative_to(Path("/dev/shm")):
+        raise ValueError("The released replay requires CPU in the authorized LXC memory filesystem")
+    if args.command == "publish-released-stream":
+        pin = prepare_release(args.paper_case, args.original_capsule, out)
+        require_frozen_code(code)
+        emit(dict(event="published", scope=SCOPE, release_sha256=pin))
+        return
+
+    stage = args.release.resolve()
+    require(stage.is_relative_to(Path("/dev/shm")) and not out.is_relative_to(stage),
+            "Select an external memory journal, outside the admitted release")
+    init = perf_counter_ns()
+    source = ReleasedObservations(args.paper_case, stage, args.release_sha256)
+    full_loads = []
+    runtime = open_runtime(stage, source.release, "full" if args.policy == "fixed_full" else "direct",
+                           full_loads=full_loads)
+    with open_stream(out, runtime, commit=code["commit"], fixture=SCOPE, threshold=None, min_coverage=0.,
+                     heavy_budget=args.heavy_budget, decision=args.policy, seed=args.seed,
+                     release=args.release_sha256) as stream:
+        emit(dict(event="ready", scope=SCOPE, policy=stream.policy, setup_ms=elapsed(init)))
+        invocation = perf_counter_ns()
+        for line in sys.stdin:
+            arrival = perf_counter_ns()
+            row = json.loads(line)
+            if not isinstance(row, dict) or set(row) != {"seq", "request_id"}:
+                raise ValueError("A released arrival accepts only seq and request_id")
+            request = source.request(row["request_id"])
+            materialized_ms = elapsed(arrival)
+            before = len(full_loads)
+            result = stream.consume(row["seq"], request, retry_pending=args.retry_interrupted)
+            emit(dict(event="response", **result, input_sha256=request.identity,
+                      materialized_ms=materialized_ms, arrival_to_ready_ms=elapsed(arrival),
+                      new_heavy_weight_reads=len(full_loads) - before))
+        require_frozen_code(code)
+        emit(dict(event="eof", **stream.summary(), invocation_heavy_weight_reads=len(full_loads),
+                  stream_open_to_eof_ms=elapsed(invocation), labels_read=0, query_reads=0, optimizer_updates=0))

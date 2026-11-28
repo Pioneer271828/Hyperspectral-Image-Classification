@@ -54,35 +54,54 @@ def pin_named(mapping, name):
     return matches[0]
 
 
-def reconstructed_requests(setup, lazy):
-    by_parent = {row.key: row for row in lazy}
+def published_axes(lazy):
+    """Only coordinates, declared wavelengths and graph scale cross publication."""
+    return {row.key: (row.x[:, :, -2:].clone(), row.waves, row.scale) for row in lazy}
+
+
+def original_statistics(setup):
     stat_file, stat_pin = pin_named(setup["protected"], "g3-target-statistics.json")
     stats = json.loads(authenticated(stat_file, stat_pin))
     require(stats["statistics_hash"] == setup["applied_statistics_hash"], "Wrong frozen normalization")
-    low, high = (np.asarray(stats[key], dtype=np.float32) for key in ("minimum", "maximum"))
+    return tuple(np.asarray(stats[key], dtype=np.float32) for key in ("minimum", "maximum"))
+
+
+def normalized_parent(setup, parent, axes, statistics):
+    coordinates, waves, _ = axes
+    raw_path, pin = pin_named(setup["protected"], f"tile-{parent}.npy")
+    data = np.load(io.BytesIO(authenticated(raw_path, pin)), allow_pickle=False)
+    require(data.dtype == np.float32 and data.shape == (*coordinates.shape[:2], len(waves)),
+            "Wrong approved raw tile shape")
+    low, high = statistics
+    return torch.from_numpy((data - low) / np.where(high > low, high - low, 1))
+
+
+def original_view(item, axes, values):
+    coordinates, wavelengths, scale = axes
+    parent, band = item["parent"], item["band"]
+    if band in ("stride1", "stride2", "stride4"):
+        positions = torch.arange(0, len(wavelengths), int(band[-1]))
+    elif band == "range_le1000nm":
+        positions = torch.where(wavelengths <= 1000)[0]
+    else:
+        raise ValueError("Unrecognized historical wavelength view")
+    waves = wavelengths[positions]
+    coverage = float((waves[-1] - waves[0]) / (wavelengths[-1] - wavelengths[0]))
+    x = torch.cat((values[:, :, positions], coordinates), dim=-1)
+    require(item["bands"] == len(waves) and item["coverage"] == coverage, "Reconstructed view differs")
+    return Request(item["key"], "xuzhou", tensor_hash(x), parent, band, x, waves,
+                   None, None, scale, coverage, True)
+
+
+def reconstructed_requests(setup, lazy):
+    axes, statistics = published_axes(lazy), original_statistics(setup)
     values = {}
     requests = []
     for item in setup["requests"]:
-        parent, band = item["parent"], item["band"]
-        r = by_parent[parent]
+        parent = item["parent"]
         if parent not in values:
-            raw_path, pin = pin_named(setup["protected"], f"tile-{parent}.npy")
-            data = np.load(io.BytesIO(authenticated(raw_path, pin)), allow_pickle=False)
-            require(data.dtype == np.float32 and data.shape == (*r.x.shape[:2], len(r.waves)),
-                    "Wrong approved raw tile shape")
-            values[parent] = torch.from_numpy((data - low) / np.where(high > low, high - low, 1))
-        if band in ("stride1", "stride2", "stride4"):
-            positions = torch.arange(0, len(r.waves), int(band[-1]))
-        elif band == "range_le1000nm":
-            positions = torch.where(r.waves <= 1000)[0]
-        else:
-            raise ValueError("Unrecognized historical wavelength view")
-        waves = r.waves[positions]
-        coverage = float((waves[-1] - waves[0]) / (r.waves[-1] - r.waves[0]))
-        x = torch.cat((values[parent][:, :, positions], r.x[:, :, -2:]), dim=-1)
-        require(item["bands"] == len(waves) and item["coverage"] == coverage, "Reconstructed view differs")
-        requests.append(Request(item["key"], "xuzhou", tensor_hash(x), parent, band, x, waves,
-                                None, None, r.scale, coverage, True))
+            values[parent] = normalized_parent(setup, parent, axes[parent], statistics)
+        requests.append(original_view(item, axes[parent], values[parent]))
     require(legacy_digest([r.identity for r in requests]) == setup["input_hash"], "Historical request identity differs")
     return requests
 
@@ -112,6 +131,24 @@ def raw_prediction_hashes(case, archive, arm, count):
         return [tensor_hash(torch.from_numpy(predictions[f"p{i}"])) for i in range(count)]
 
 
+def publish_models(contract, setup, stage):
+    model_files = {}
+    for name, member in (("full.pt", "model.pt"), ("full.json", "model.pt.json")):
+        source, pin = pin_named(contract["model_pins"], member)
+        model_files[name] = authenticated(source, pin)
+    stage.mkdir()
+    for name, data in model_files.items():
+        (stage / name).write_bytes(data)
+    files = {name: hashlib.sha256(data).hexdigest() for name, data in model_files.items()}
+    full = _load_source({"path": str(stage / "full.pt"), "sha256": files["full.pt"]},
+                        {"path": str(stage / "full.json"), "sha256": files["full.json"]})
+    light = LightCNN(full)
+    states = {"full": state_hash(full), "light": state_hash(light)}
+    require(states == setup["models"], "Restored endpoint model differs")
+    files["light.pt"] = save_light(light, stage / "light.pt")
+    return files, states
+
+
 def prepare(case, lazy_capsule, stage):
     archives = {name: json.loads(authenticated(case / (name + ".json"), pin)) for name, pin in PINS.items()}
     setup, contract = archives["setup"], archives["contract"]
@@ -133,20 +170,7 @@ def prepare(case, lazy_capsule, stage):
         require(endpoint == archived["full" if key in original_full else "light"][index],
                 "Historical content predictions use a foreign endpoint")
 
-    model_files = {}
-    for name, member in (("full.pt", "model.pt"), ("full.json", "model.pt.json")):
-        source, pin = pin_named(contract["model_pins"], member)
-        model_files[name] = authenticated(source, pin)
-    stage.mkdir()
-    for name, data in model_files.items():
-        (stage / name).write_bytes(data)
-    files = {name: hashlib.sha256(data).hexdigest() for name, data in model_files.items()}
-    full = _load_source({"path": str(stage / "full.pt"), "sha256": files["full.pt"]},
-                        {"path": str(stage / "full.json"), "sha256": files["full.json"]})
-    light = LightCNN(full)
-    states = {"full": state_hash(full), "light": state_hash(light)}
-    require(states == setup["models"], "Restored endpoint model differs")
-    files["light.pt"] = save_light(light, stage / "light.pt")
+    files, states = publish_models(contract, setup, stage)
     torch.save([vars(r) for r in requests], stage / "requests.pt")
     files["requests.pt"] = sha(stage / "requests.pt")
     cohorts = []

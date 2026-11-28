@@ -40,6 +40,11 @@ def main(argv=None):
             or (gpu is None and torch.cuda.is_available())):
         raise ValueError("Clean expected Linux checkout and explicit CPU/CUDA scope required")
     out = external_directory(args.out)
+    if args.command in ("publish-released-stream", "deploy-released-stream"):
+        from evaluation.wp11_released_stream import main as released_stream
+
+        released_stream(args, code, out)
+        return
     if args.command == "deploy-stream":
         from evaluation.wp11_online_fixture import run
 
@@ -63,6 +68,18 @@ def main(argv=None):
 
 
 def frozen_commands(commands):
+    release = commands.add_parser("publish-released-stream", help="Stage the already admitted label-free replay")
+    serve = commands.add_parser("deploy-released-stream", help="Serve admitted development requests as they arrive")
+    for stage in (release, serve):
+        stage.add_argument("--paper-case", type=Path, required=True)
+        stage.add_argument("--out", type=Path, required=True)
+    release.add_argument("--original-capsule", type=Path, required=True)
+    serve.add_argument("--release", type=Path, required=True)
+    serve.add_argument("--release-sha256", required=True)
+    serve.add_argument("--policy", choices=("fixed_light", "fixed_full", "hash_direct"), required=True)
+    serve.add_argument("--seed", type=int)
+    serve.add_argument("--heavy-budget", type=int)
+    serve.add_argument("--retry-interrupted", action="store_true")
     stream = commands.add_parser("deploy-stream", help="Run the synthetic-only causal WP11 fixture")
     stream.add_argument("--engineering-fixture", action="store_true", required=True)
     stream.add_argument("--heavy-budget", type=int, required=True)

@@ -84,6 +84,10 @@ class RecoverableLightFailure(RuntimeError):
     """Data-dependent fast-path failure that permits a proven healthy full route."""
 
 
+class FullBudgetExhausted(RuntimeError):
+    """The required full lane cannot start within the hard physical allowance."""
+
+
 class RouteFailure(RuntimeError):
     def __init__(self,key,stats,*,route_reason=None):
         super().__init__(f"Required full deployment path failed for {key}")
@@ -272,11 +276,11 @@ class Runtime:
         return self.light(request.scene,request.x,wavelengths=request.waves)
 
     @torch.inference_mode()
-    def run(self, requests, mode, *, threshold=None, min_coverage=0., random_fast=None, direct_light=None, faults=None):
+    def run(self, requests, mode, *, threshold=None, min_coverage=0., random_fast=None, direct_light=None, faults=None, allow_full=True):
         with self._run_lock:
-            return self._run(requests, mode, threshold, min_coverage, random_fast, direct_light, faults)
+            return self._run(requests, mode, threshold, min_coverage, random_fast, direct_light, faults, allow_full)
 
-    def _run(self, requests, mode, threshold, min_coverage, random_fast, direct_light, faults):
+    def _run(self, requests, mode, threshold, min_coverage, random_fast, direct_light, faults, allow_full):
         if mode not in (*STATIC,*ROUTED) or not requests or len({r.key for r in requests})!=len(requests):
             raise ValueError("Explicit deployment path and unique native requests required")
         if mode in ROUTED and not self.routable:
@@ -350,6 +354,8 @@ class Runtime:
                         reason="light_failure"
             if p is None:
                 try:
+                    if not allow_full:
+                        raise FullBudgetExhausted("Required full call would exceed the hard budget")
                     if faults.get(request.key)=="full":
                         raise RuntimeError("Registered full failure")
                     p=self._full(request,stats,graph_clock)
