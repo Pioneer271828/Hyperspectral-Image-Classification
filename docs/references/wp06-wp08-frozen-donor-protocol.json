@@ -7,7 +7,7 @@
   "sources": {
     "paviaU": {
       "bank": "9bdf53a87354cfe1e1b97b0f9931397ce680691ac79e619352ab0e882e77d929",
-      "publication": "54c87a5f5d4a84bc4d6e4055dbf8874f6333874dce7a01d82d79a66488073c8a4",
+      "publication": "54c87a5f5d4a84bc4d6e4055dbf8874f633874dce7a01d82d79a66488073c8a4",
       "capsule": "dd91359a38dd86509d4c6c917e5c10e661e650b1345b044fbf7ac00ff46deb0e",
       "index": "c64f42c93e959c29598b17551dd264574f6beaab7ede7ac667183570e6e96c81",
       "selected": 1200,
@@ -32,8 +32,8 @@
       ],
       "checkpoint_archives": {
         "64": "45d7e77c70e87037ea38639cabbc34d4c56ad42bf0b5e82b11ad2732a9d789cd",
-        "512": "fbfc5227efca494a613fc1e62c895185b8e722e41d0749395fddd196c05220d60",
-        "2048": "655208f15ca6ebefe9dbc116f42383c1b313dddea224b754a3cc5e9bbb4994d8d"
+        "512": "fbfc5227efca494a613fc1e62c895185b8e722e41d0749395fdd196c05220d60",
+        "2048": "655208f15ca6ebefe9dbc116f42383c1b313dddea224b754a3c5e9bbb4994d8d"
       },
       "history_scale_heads": "0424a323b7c79c9f4a068dc0752fe462a473c9b4bca1145c813eeea2f1b27f21",
       "history_scale_cases": "c6f324808ca56ccb6c36b3a0c48f0ed1d283e5ea8f22af279175d84ca0f0aa31"
