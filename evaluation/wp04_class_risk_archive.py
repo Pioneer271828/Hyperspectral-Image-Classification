@@ -134,8 +134,8 @@ def cohort(root, cfg, launch, splits, frozen):
                          for scene in splits}
             require(legacy_oa == event["legacy_val_oa"] and same(fmean(legacy_oa.values()),event["macro_oa"]),
                     "The recorded float32 selection score differs from same-event validation")
-        metadata[name]["train_loss"] = dict(initial=fmean(row["loss"] for row in trace[:30]),
-                                           final=fmean(row["loss"] for row in trace[-30:]),
+        metadata[name]["train_loss"] = dict(initial=fmean(row["loss"]["total"] for row in trace[:30]),
+                                           final=fmean(row["loss"]["total"] for row in trace[-30:]),
                                            comparable_only_with_same_supervision=True)
     require(all(len(rows)==4 and all(rows[0]==row for row in rows[1:]) for rows in rosters.values()),
             "Same-seed arms did not share the actual scene exposure order")
