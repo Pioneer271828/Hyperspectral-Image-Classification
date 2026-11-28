@@ -1,0 +1,24 @@
+{
+  "schema": "wp12_graph_aux_development_rules_v1",
+  "study": "wp04_graph_aux_joint_v1",
+  "role": "independent_development",
+  "spatial_buffer_pixels": 4,
+  "class_count_floor": 50,
+  "class_count_floor_interpretation": "A single changed decision is at most 2 percentage points. This is discrete resolution, with no claim about statistical power or independent pixel sampling.",
+  "selection": "One frozen selected model per arm and seed. No recalibration, fitting or selection on the scoring window.",
+  "preparation": "Fit global min/max and LDA on the train crop only, with only train labels used for LDA. Apply the same transform to the separate score crop. Run the original fixed SLIC/hypergraph independently in each crop using the registered scale and seed. Local SLIC statistics have no access to the other crop.",
+  "macro_oa": "Unweighted mean of fused OA over the three scenes and three paired seeds, using all authorized points. Requires every scene nonempty.",
+  "minimum_recall": "Minimum across eligible scene/class cells of fused recall averaged over the three paired seeds. Eligibility fixed by actual authorized denominators of at least 50 points. Requires at least one eligible class in each scene. Do not average each seed's minimum.",
+  "hypothesis": "Graph auxiliary minus primary only must be nonnegative for macro OA and strictly positive for minimum eligible class mean recall.",
+  "focus_guard": {
+    "paviaU": [4],
+    "whu-honghu": [5],
+    "delta_floor_pp": -2,
+    "baseline": "primary_only",
+    "reduction": "mean recall difference over paired seeds",
+    "decision": "Separate development protection check. Compare fused forecasts on the same points. Any known failure blocks the joint disposition. If the hypothesis passes and a required focus cell is below the denominator floor, disposition is indeterminate."
+  },
+  "third_arm": "Legacy three-head is a reference only. Report both contrasts against it without granting it a decision role.",
+  "missing_support": "Keep raw confusion counts and available descriptive scores. Recall qualification and numerical resolution are undefined below the floor. No eligibility re-selection after scoring. Explicitly mark limited class coverage and avoid inference to missing classes.",
+  "custody": "Trust is anchored in the preapproved custodian receipt SHA-256 supplied independently by the operator. The receipt commits to authoritative spatial footprints including old validation, old development and formal query exclusions. Local input, labels, coverages and graph isolation are replayed against actual content. No root labels or historical formal query payload are input."
+}
