@@ -321,7 +321,7 @@ def publish(out, code, receipt, history, contexts, unique, timings, cases, start
                   groups=[dict(case=case, role=role, planned=plan, **count)
                           for (case, role, plan), count in sorted(groups.items())],
                   numeric_cost=dict(single_thread_forward_seconds=sum(t["forward_seconds"] for t in timings),
-                                    native_graph_seconds=sum(t.get("graph_seconds", 0) for t in timings),
+                                    native_graph_seconds=sum(sum(t["graph_seconds"]) for t in timings),
                                     match_seconds=sum(g["matching_seconds"] for g in unique.values()),
                                     solver_seconds=sum(g.get("solver_seconds", 0) for g in unique.values()),
                                     prune_seconds=sum(a["prune_seconds"] for g in unique.values()
