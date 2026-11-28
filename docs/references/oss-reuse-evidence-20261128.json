@@ -6,7 +6,8 @@
     "docs/references/oss-a-module-crosswalk.json",
     "docs/references/oss-a-priority-source-review.json",
     "docs/references/oss-b-source-review.json",
-    "docs/references/oss-c-source-closeout.json"
+    "docs/references/oss-c-source-closeout.json",
+    "docs/references/research-code-inventory.json"
   ],
   "work_packages": [
     {
@@ -460,11 +461,88 @@
       "receipt": "docs/references/wp09-tent-openood-review-20261114.json",
       "decision": "optional_oracle",
       "scope": "固定 CPU 打分与离线计数，排除借用归属未解的 comm.py。原阈值、未知角色与查询权限由项目固定。"
+    },
+    {
+      "repository": "DropEdge/DropEdge",
+      "commit": "390cd71223c73ddb9bba47bd990435dde2de450d",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "files": [
+        "src/sample.py"
+      ],
+      "families": [
+        "E3",
+        "M7"
+      ],
+      "receipt": "research/reports/E3_候选内预算硬连接与整网恢复工程验收_20261109.md",
+      "decision": "incompatible_role",
+      "scope": "作者源码仅审阅。全局随机删边职责与项目有向逐行固定预算、自环、推理支持不同。"
     }
   ],
   "new_adaptation": {
     "selected": null,
     "scope": "§22.5 既有候选与后续记录",
     "reason": "仍未执行的已登记候选缺同职责、许可或本轮固定环境可用性。TensorLy 核心、SLIC、TorchAO 仿射、Tent 与 OpenOOD 已有有界实测。BRECQ 需要新增校准与优化，Zero-Time-Waste 改变出口架构和预算，HGNN 替换固定归属与归一化，均不构成本轮同条件直接适配。无条件新增外部运行时。"
+  },
+  "family_reference_records": {
+    "C1": [
+      "docs/references/branch-graph-ablation-review.json"
+    ],
+    "CUR": [
+      "docs/references/curriculum-reference-review-20261109.json"
+    ],
+    "DY": [
+      "docs/references/dy-reference-review-20261109.json",
+      "docs/references/dy-uncertainty-reference-review-20261109.json"
+    ],
+    "E1": [
+      "docs/references/e1-reference-review.json",
+      "docs/references/g4-coverage-target-reference-review.json"
+    ],
+    "E3": [
+      "docs/references/wp06-controlled-signal-review.json",
+      "docs/references/wp06-wp08-controlled-learning-review.json"
+    ],
+    "E4a": [
+      "docs/references/target-bn-calibration-review.json"
+    ],
+    "E4b": [
+      "docs/references/wp09-tent-openood-review-20261114.json"
+    ],
+    "E4c": [
+      "docs/references/fixed-reference-energy-review-20261110.json",
+      "docs/references/open-set-baselines-review-20261110.json"
+    ],
+    "LR": [
+      "docs/references/low-rank-reference-review-20261109.json"
+    ],
+    "M3": [
+      "docs/references/branch-graph-ablation-review.json",
+      "docs/references/oss-slic-portability-20261127.json"
+    ],
+    "M6": [
+      "docs/references/wp04-i7-i9-project-reuse.json"
+    ],
+    "M7": [
+      "docs/references/wp06-matched-edge-retraining-reuse.json"
+    ],
+    "M8": [
+      "docs/references/m8-position-gate-reference-review.json"
+    ],
+    "MON": [
+      "docs/references/representation-redundancy-review.json"
+    ],
+    "PTQ": [
+      "docs/references/int8-reference-review-20261109.json"
+    ],
+    "QAT": [
+      "docs/references/int8-reference-review-20261109.json"
+    ],
+    "TQ": [
+      "docs/references/ternary-reference-review-20261109.json"
+    ],
+    "WP12": [
+      "docs/references/wp06-linear-probe-reference-review.json"
+    ]
   }
 }

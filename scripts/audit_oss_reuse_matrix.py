@@ -16,7 +16,7 @@ OSS = "docs/references"
 REVISION = re.compile(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])")
 WORK_PACKAGE = re.compile(r"WP(?:0[1-9]|1[0-2])(?!\d)")
 LOCAL_FILE = re.compile(r"(?:[\w.-]+/)*[\w.-]+\.(?:py|json|sh|ya?ml|toml)\b")
-TEST_MODULE = re.compile(r"\btests?\.(test_\w+)\b")
+TEST_MODULE = re.compile(r"\b(test_\w+)\b")
 USER_PATH = re.compile(r"(?:[A-Za-z]:[/\\](?:Users[/\\][^/\\\s]+|E2E_VCA)|/home/[^/\s]+)[^\s`，；，）]*")
 HARDWARE_ID = re.compile(r"\bGPU-[0-9a-fA-F-]{32,36}\b")
 
@@ -78,7 +78,7 @@ def source_state(entry):
     return "source_unconfirmed"
 
 
-def candidate_catalog(closeout, priority, initial, config):
+def candidate_catalog(closeout, priority, initial, earlier_inventory, config):
     records = []
     pri = {entry["repository"]: entry for entry in priority["priority"]}
     for entry in closeout["entries"]:
@@ -121,6 +121,28 @@ def candidate_catalog(closeout, priority, initial, config):
             report_evidence="historical_search_only",
         ))
 
+    # Earlier research searches can explain why a source was never eligible.
+    for entry in earlier_inventory["entries"]:
+        if entry["id"] in completed:
+            continue
+        revision = entry.get("verified_commit")
+        related = {
+            "low_rank": ["LR"], "dynamic_routing": ["DY"], "early_exit": ["DY"],
+            "quantization_early_exit": ["DY", "PTQ"], "curriculum": ["CUR"],
+        }.get(entry["topic"], [])
+        records.append(dict(
+            repository=entry["id"], revision=revision,
+            review_state="older_inventory" if revision else "source_unconfirmed",
+            decision="reference_only" if revision else "uninvestigated",
+            boundary=entry["reuse_boundary"], paper=entry.get("paper"), association=entry["kind"], families=related,
+            license={"path": entry.get("license_path"), "spdx": entry.get("license_spdx"),
+                     "scope": entry.get("license_scope")},
+            reviewed_paths=[entry["readme_path"]] if entry.get("readme_path") else [],
+            executed=entry["code_run"],
+            source_record=f"{OSS}/research-code-inventory.json",
+            report_evidence=entry["status"],
+        ))
+
     # Later records extend prior scopes. Preserve earlier negative results and
     # version boundaries rather than replacing rows by repository name.
     for row in config["source_updates"]:
@@ -138,6 +160,9 @@ def candidate_catalog(closeout, priority, initial, config):
     for audit in config["integrated_audits"]:
         for repository in audit["upstream"]:
             original = next(row for row in records if row["repository"] == repository)
+            audit_families = {
+                "zhu-xlab/DOFA": ["M1", "M2"], "huggingface/pytorch-image-models": ["E2", "M7"],
+            }.get(repository, audit["families"])
             records.append(dict(
                 repository=repository, revision=original["revision"],
                 review_state="independent_project_formula" if audit["id"] == "mita-region" else "bounded_project_comparison",
@@ -146,7 +171,7 @@ def candidate_catalog(closeout, priority, initial, config):
                           else audit["decision"]),
                 boundary=audit["evidence"], license=original["license"],
                 reviewed_paths=original["reviewed_paths"],
-                families=audit["families"], source_record=CONFIG,
+                families=audit_families, source_record=CONFIG,
                 audit_id=audit["id"], report_evidence=audit["scope"],
             ))
     return records
@@ -227,15 +252,15 @@ def ledger_rows(status, old_index, packages, nav_rows, families, catalog, files)
         remaining = row.get("remaining", "")
         candidates = sorted_unique(repo for family in effective_families for repo in families[family]["candidates"])
         candidate_refs = [source["id"] for source in catalog
-                          if source["repository"] in candidates
-                          and (not source.get("families") or set(source["families"]) & set(effective_families))]
+                          if (set(source["families"]) & set(effective_families) if source.get("families")
+                              else source["repository"] in candidates)]
         result.append(dict(
             ordinal=ordinal, id=identifier, state=row["state"],
             report=report, report_present=report in files, work_packages=wp_ids,
             mapping_basis=("oss_a_exact_record" if old else "delivery_id" if direct_families else "work_package_navigation"),
             families=effective_families, duties=[role["duty"] for role in roles],
             related_navigation_ids=[nav["id"] for nav in nav_matches if nav["kind"] == "modules"],
-            production_entries=own_paths or fallback_paths,
+            entry_paths=own_paths or fallback_paths,
             entry_basis="paths_referenced_in_report" if own_paths else "module_navigation",
             report_named_tests=own_tests, related_test_entries=fallback_tests,
             reported_commit_tokens=sorted_unique(REVISION.findall(evidence)),
@@ -253,6 +278,7 @@ def matrix(head, config):
     closeout = document(f"{OSS}/oss-c-source-closeout.json")
     priority = document(f"{OSS}/oss-a-priority-source-review.json")
     initial = document(f"{OSS}/completed-module-oss-review-20261113.json")
+    earlier_inventory = document(f"{OSS}/research-code-inventory.json")
     paths = set(git("ls-files", "-z").split("\0")) - {""}
     directories = {p.as_posix() for path in paths for p in Path(path).parents if p != Path(".")}
     files_or_dirs = paths | directories
@@ -260,6 +286,8 @@ def matrix(head, config):
     packages = {row["id"]: row for row in config["work_packages"]}
     for family in families.values():
         family["decision_now"] = "retain_native_contract_pending_any_compatible_independent_acceptance"
+        family["additional_reference_files"] = config["family_reference_records"].get(family["family"], [])
+        require(set(family["additional_reference_files"]) <= paths, f"Missing review file for {family['family']}")
     for later in config["source_updates"]:
         for family in later["families"]:
             candidates = families[family]["candidates"]
@@ -275,7 +303,7 @@ def matrix(head, config):
                     if repository == "huggingface/pytorch-image-models" and family in {"M1", "M2"}:
                         continue
                     families[family]["candidates"].append(repository)
-    catalog = candidate_catalog(closeout, priority, initial, config)
+    catalog = candidate_catalog(closeout, priority, initial, earlier_inventory, config)
     for ordinal, row in enumerate(catalog, 1):
         row["id"] = f"source-{ordinal:02d}"
 
@@ -298,7 +326,7 @@ def matrix(head, config):
     navigation = navigation_rows(index, old, families, files_or_dirs)
     ledger = ledger_rows(status, old, packages, navigation, families, catalog, paths)
     require(len({(row["id"], row["report"]) for row in ledger}) == len(ledger), "Duplicate delivery record")
-    require(all(row["report_present"] for row in ledger), "Missing delivery report")
+    require(all(row["report_present"] and row["entry_paths"] for row in ledger), "Missing delivery report or entry")
     coverage = dict(ledger_rows=len(ledger), explicit_record_matches=sum(row["mapping_basis"] == "oss_a_exact_record" for row in ledger),
                     indexed_modules=len(index["modules"]), indexed_experiment_gates=len(index["experiment_gates"]),
                     prospective_entries=len(index["research_candidates"]), families=len(families), work_packages=len(packages),
@@ -310,7 +338,8 @@ def matrix(head, config):
     return dict(
         schema=1, candidate=head, base=config["base"], coverage=coverage,
         input_hashes={p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest()
-                      for p in [CONFIG, STATUS, NAVIGATION, *config["reviewed_prior"]]},
+                      for p in sorted_unique([CONFIG, STATUS, NAVIGATION, *config["reviewed_prior"]]
+                                             + [p for fs in config["family_reference_records"].values() for p in fs])},
         scope_notes=[
             "Status records preserve their original state and remaining work. Real/synthetic labels are mention flags.",
             "Paths and test entries are navigational pointers by default. They do not count as tests rerun for this matrix.",
