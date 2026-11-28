@@ -66,7 +66,7 @@
     "missing_real_release": true
   },
   "prior_wp03": {
-    "plan_sha256": "01e2ff23785775bc7da0727e893f7ab4b6606589817f88aff3bdce72755b0c570",
+    "plan_sha256": "01e2ff23785775bc7da0727e893f7ab4b6606589817f8aff3bdce72755b0c570",
     "summary_sha256": "3a8af191b5dfb95192846e0b57dbafdb6c7bfb83616d2f9fe2c17a4a68af0fd6",
     "scope": "K10/V5 target full fine tune at 121 steps, first minimum fused NLL, archived developmental only"
   },
