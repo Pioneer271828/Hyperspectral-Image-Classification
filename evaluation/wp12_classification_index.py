@@ -357,7 +357,8 @@ def p4_fitting(archive):
                                  selected=audit["state_sha256"]["selected"], audit_sha256=audit_pins[case["id"]],
                                  first_training_loss=audit["fitting"]["train_loss"]["first"]["total"],
                                  last_training_loss=audit["fitting"]["train_loss"]["last"]["total"],
-                                 initial_validation_nll=audit["fitting"]["validation_nll"]["first"],
+                                 first_validation_step=p4_long.STEPS[0],
+                                 first_validation_nll=audit["fitting"]["validation_nll"]["first"],
                                  last_validation_nll=audit["fitting"]["validation_nll"]["last"],
                                  cost={key: original["cases"][case["id"]][key] for key in
                                        ("train_wall_s", "audit_wall_s", "train_step_p50_ms", "train_step_p95_ms", "peak_cuda")})
