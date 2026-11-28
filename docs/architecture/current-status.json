@@ -2,13 +2,17 @@
   "schema_version": 1,
   "as_of": "2026-11-28",
   "issue": 463,
-  "development_branch": "codex/integrated-candidate-20261127",
+  "development_branch": "codex/wp12-joint-final-candidate-20261128",
   "main_repair_branch": "codex/issue-167-main-cache-repair",
   "main_snapshot": "54c6cb0bf0f45c1d04a8cf0bcd43434d3ac87b6c",
   "main_merge": "reviewed_batches_merged",
   "ci_runner": "registration_required",
   "real_training_started_by_this_task": false,
   "required_ancestors": {
+    "wp12_joint_second_batch_base": "1bee69ef0b566d1a9df9af91aaaa849687ad4dde",
+    "wp01_wp03_wp07_engineering": "0f8c9c332a11d2507e3b0073ad24584f372e6d41",
+    "wp04_wp12_graph_auxiliary_and_risk": "14cfb85ae0ebe636c43d2aa6819636f917133c36",
+    "wp05_wp12_honghu_fitting_and_trajectory": "0cc1d373c3be044ef0edb39c0c1dd29d9718ce87",
     "wp12_support_head_provenance_candidate": "1ad34d1ab8baec153d8580ba74517d21dd0f4ed0",
     "wp12_classification_cost_main_review_candidate": "6559cba3a8f5239df7fc41185be79420562693ad",
     "wp05_wp06_support_head_deployment_candidate": "9102a9632e13c688d68739019936c571fc243612",
@@ -71,6 +75,34 @@
     "tests/test_integrated_deployment_cli.py"
   ],
   "modules": [
+    {
+      "id": "WP12 联合封版候补",
+      "state": "第二批基线上的三路代码已整合，供主审验收",
+      "evidence": "共同基线 1bee69ef，纳入已审三路 0f8c9c33、14cfb85a、0cc1d373。公开精度索引保持默认旧表与可选洪湖表，逐类风险和独立开发窗有各自消费入口。",
+      "remaining": "本联合候选仅本地保管，未推送、未提交公开 PR、未合并。真实训练和数据放行另议，既有 main 交付记录按各原批次。",
+      "report": "research/reports/WP12_完整配对精度与部署成本主线审阅_20261120.md"
+    },
+    {
+      "id": "WP05 洪湖三臂完整拟合与 WP12 历史索引",
+      "state": "真实历史开发结果可复算，条件调制原假设未获支持",
+      "evidence": "#470 为同一开发划分、三个模型种子和三臂共九例。原生产授权、模型身份、视图、首次最低融合 NLL 选步和整数混淆保留。",
+      "remaining": "不能替代独立确认。原真值与未发布逐点概率保持封存，新尺度、空间、训练和独立评分均需另行准入。",
+      "report": "evaluation/wp12_p4_long_archive.py"
+    },
+    {
+      "id": "WP04 图辅助监督、原联合逐类风险与 WP12 独立窗",
+      "state": "真实历史风险已核，九例独立窗工程可用，真实开发窗待发布",
+      "evidence": "同残差的仅融合监督下，洪湖第 5 类三个种子均退化，PaviaU 第 4 类方向不一致。既有 121 步图辅助对照平均低于仅融合。合成九例宏 OA 可升而最差类门槛失败。",
+      "remaining": "真实三景须由保管方核准独立物理窗、充分逐类分母及对应训练选步发布。独立窗评分和正式 query 使用不同角色。",
+      "report": "docs/references/wp12-graph-aux-development.json"
+    },
+    {
+      "id": "WP01 课程顺序、WP03 冻结读出与 WP07 开发概率",
+      "state": "历史消费与可选合成评价已集成，结果限既有开发范围",
+      "evidence": "旧课程 18 对缺严格等曝光异序配对。冻结读出通过原 CPU 容差，7/18 逐类保护仍失败。WP07 已获准向量仅覆盖旧子集，合成开关累积三头 NLL、Brier、固定分箱及逐类统计。",
+      "remaining": "WP07 原 114 例完整概率重放、WP03 独立强对照与 WP01 真等曝光对照均需原角色、授权和持久空间。未启动真实前向或优化。",
+      "report": "research/reports/WP01_WP06_WP12_真实样本观测课程组合验收_20261113.md"
+    },
     {
       "id": "WP12 真实三景解码缓存暖态受控对照",
       "state": "GPU3 三景真实暖态均达既定门槛，独立复算通过，具备复审资格",
