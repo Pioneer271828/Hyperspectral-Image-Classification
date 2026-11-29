@@ -1,14 +1,16 @@
 {
   "schema_version": 1,
-  "as_of": "2026-11-28",
+  "as_of": "2026-11-30",
   "issue": 463,
-  "development_branch": "codex/wp12-joint-final-candidate-20261128",
+  "development_branch": "codex/wp05-b-joint-integration-20261130",
   "main_repair_branch": "codex/issue-167-main-cache-repair",
   "main_snapshot": "54c6cb0bf0f45c1d04a8cf0bcd43434d3ac87b6c",
   "main_merge": "reviewed_batches_merged",
   "ci_runner": "registration_required",
   "real_training_started_by_this_task": false,
   "required_ancestors": {
+    "wp12_joint_sealed_parent": "1e61930de8691b18121cd2f3461366fe7d94d62d",
+    "wp05_honghu_front_domainbn_fixed_endpoint": "541c8d03078c283b345c324a0aa6ecdb6acd20b7",
     "wp12_joint_second_batch_base": "1bee69ef0b566d1a9df9af91aaaa849687ad4dde",
     "wp01_wp03_wp07_engineering": "0f8c9c332a11d2507e3b0073ad24584f372e6d41",
     "wp04_wp12_graph_auxiliary_and_risk": "14cfb85ae0ebe636c43d2aa6819636f917133c36",
@@ -85,9 +87,16 @@
     {
       "id": "WP05 洪湖三臂完整拟合与 WP12 历史索引",
       "state": "真实历史开发结果可复算，条件调制原假设未获支持",
-      "evidence": "#470 为同一开发划分、三个模型种子和三臂共九例。原生产授权、模型身份、视图、首次最低融合 NLL 选步和整数混淆保留。",
+      "evidence": "#470 为同一历史开发划分、三种子三臂九例，各真实更新 1,500 步，全部按首次最低融合 NLL 选择第 30 步。五种原主要视图 OA 与 AA 三臂均为 5.6970%，条件调制净收益未通过；每类分母为 5。",
       "remaining": "不能替代独立确认。原真值与未发布逐点概率保持封存，新尺度、空间、训练和独立评分均需另行准入。",
-      "report": "evaluation/wp12_p4_long_archive.py"
+      "report": "research/reports/WP05_洪湖前端DomainBN固定末态与独立确认_20261130.md"
+    },
+    {
+      "id": "WP05 洪湖前端 DomainBN 固定 120 步独立确认",
+      "state": "六例可选训练及固定末态同窗评分工程通过，真实 720 步未测",
+      "evidence": "已整合 541c8d03。合成 CPU 720 更新、22 类每类 50 点、108 组三头指标独立复算；原生 v4 同卡增量合成 96 步。已有真结果与新合成回执按不同协议进入 WP12 可选索引。",
+      "remaining": "真实执行仍须独立签发、现源码生产设备资格及持久空间。独立窗至少 1,100 个唯一点并证明空间隔离。真实 NLL、OA 及第 15、21、22 类召回保护尚无结果。",
+      "report": "research/reports/WP05_洪湖前端DomainBN固定末态与独立确认_20261130.md"
     },
     {
       "id": "WP04 图辅助监督、原联合逐类风险与 WP12 独立窗",

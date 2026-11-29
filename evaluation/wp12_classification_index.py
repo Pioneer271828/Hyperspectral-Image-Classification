@@ -35,6 +35,12 @@ PINS = {
     "fp32-warm.json": "219cd6a26fe4264647129b438eb9821a4f7fa8bb443b7906bf1ec965b91a816b",
     "fp32-stream.json": "11e17a0dde42b68954a982f5facbf0465f9be54f76f4cfcf23a65c2e0cf28ef1",
 }
+P4_FRONT_BN_PRODUCER = "541c8d03078c283b345c324a0aa6ecdb6acd20b7"
+P4_FRONT_BN_PINS = {
+    "confirmation.json": "90603ef53ae373c566a2012cb6f6c2886c50fa3a8d175fc0c8de8f64ae930e7c",
+    "cli-replay.json": "3d8b3815377287c840459da1d7808342772a479a34d9aa750dcf4150ffc53655",
+    "synthetic-cuda.json": "c303e4f6797b43927bffbaed408c9635e40ac202d8c1ef455c5e125871ba7e9f",
+}
 HEADS = ("fused", "graph", "cnn")
 SCENES = joint.SCENES
 SEEDS = tuple(joint.SEEDS)
@@ -417,7 +423,66 @@ def p4_fitting(archive):
                       pointwise_decision_agreement=None, independent_confirmation=None, new_real_updates=0)
 
 
-def publish(runs, receipts, out, producer, p4_archive=None):
+def p4_front_bn_engineering(archive):
+    from transfer import p4_front_bn as bn, p4_front_bn_confirmation as confirmation
+    from transfer import p4_front_bn_window as window, p4_three_arm_contract as fit
+
+    record, replay, cuda = (load(archive, name, sha) for name, sha in P4_FRONT_BN_PINS.items())
+    require(all(item['commit'] == P4_FRONT_BN_PRODUCER for item in (record, replay, cuda))
+            and record['schema'] == confirmation.SCORE and record['synthetic'] is cuda['synthetic'] is True
+            and record['hypothesis_supported'] is None and record['optimizer_updates'] == 0
+            and record['raw_gt_loaded'] is record['query_accessed'] is False
+            and record['endpoint'] == confirmation.TERMINAL and record['primary_view'] == window.VIEWS[0]
+            and record['supplemental_views'] == list(window.VIEWS[1:])
+            and record['population']['per_class'] == [window.MINIMUM] * window.CLASSES
+            and record['population']['count'] == window.MINIMUM * window.CLASSES,
+            'Expected the accepted synthetic fixed-endpoint engineering receipt')
+    require(replay['status'] == cuda['status'] == 'passed' and replay['real_updates'] == 0
+            and replay['real_labels_opened'] is False
+            and replay['ordered_replays_equal'] is replay['graph_replays_equal'] is True
+            and replay['score_optimizer_updates'] == 0
+            and (replay['endpoint'], replay['views'], replay['cases'], replay['population']) == (120, 6, 6, 1100)
+            and cuda['optimizer_updates'] == 96 and cuda['post_switch_steps_verified'] == [31, 32]
+            and cuda['updates_by_path'] == {'running': [32], 'split': [29, 1, 1, 1], 'full': [32]},
+            'Expected the accepted synthetic CLI replay and incremental CUDA receipts')
+    cases = record['cases']
+    require([(case['seed'], case['policy']) for case in cases] == list(product(fit.SEEDS, bn.MODES))
+            and all(case['step'] == confirmation.TERMINAL and set(case['views']) == set(window.VIEWS) for case in cases),
+            'Synthetic fixed endpoint or paired case inventory differs')
+    class_ids = list(range(1, window.CLASSES + 1))
+    population = record['population']
+    rows = []
+    for case in cases:
+        for view, result in case['views'].items():
+            require(set(result['heads']) == set(result['ordered_score_sha256']) == set(HEADS)
+                    and len(result['graphs']) == record['footprint']['blocks'], 'Incomplete synthetic observation replay')
+            for head, saved in result['heads'].items():
+                metric = from_confusion(saved['confusion'], class_ids)
+                require(metric['n'] == population['count']
+                        and [item['n'] for item in metric['classes']] == population['per_class']
+                        and [item['recall'] for item in metric['classes']] == saved['recall']
+                        and all(equivalent(metric[key], saved[key]) for key in ('oa', 'aa', 'kappa', 'macro_f1'))
+                        and saved['prediction_histogram'] == list(map(sum, zip(*saved['confusion'], strict=True)))
+                        and math.isfinite(saved['nll']) and saved['nll'] >= 0,
+                        'Synthetic independent metric or class denominator differs')
+                rows.append(dict(protocol='wp05_honghu_front_domainbn_fixed_120', scene='whu-honghu',
+                    split=population['ordered_labeled_population_sha256'], role='synthetic_independent_development',
+                    selection='fixed_endpoint', endpoint=confirmation.TERMINAL, actual_updates=confirmation.TERMINAL,
+                    seed=case['seed'], arm=case['policy'], weight=case['model_sha256'],
+                    head=head, view=view, class_ids=class_ids, metrics=dict(metric, nll=saved['nll']),
+                    ordered_score_sha256=result['ordered_score_sha256'][head]))
+    require(confirmation.comparison(cases) == record['primary'], 'Synthetic paired protection recount differs')
+    return rows, dict(scope='synthetic_engineering_only', producer=P4_FRONT_BN_PRODUCER, input_receipts=P4_FRONT_BN_PINS,
+        cpu_matrix_updates=720, cuda_incremental_updates=cuda['optimizer_updates'], endpoint=confirmation.TERMINAL,
+        synthetic_replayed_points=population['count'], synthetic_points_per_class=population['per_class'],
+        primary_view=record['primary_view'], supplemental_views=record['supplemental_views'],
+        synthetic_primary_recount=record['primary'], real_trial=dict(status='unmeasured', planned_updates=720,
+            verified_real_updates=0, independent_confirmation=None, hypothesis_supported=None,
+            minimum_points_per_class=window.MINIMUM, minimum_points=window.CLASSES * window.MINIMUM),
+        historical_fitting_table='p4_fitting.json uses the separately accepted 1500-update protocol')
+
+
+def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=None):
     factorial, matches = joint_factorial(runs, receipts)
     light = lightweight(receipts)
     legacy_rows, legacy_coverage = native_results(receipts)
@@ -432,6 +497,9 @@ def publish(runs, receipts, out, producer, p4_archive=None):
     if p4_archive is not None:
         cohorts["p4_fitting"], details["p4_fitting"] = p4_fitting(p4_archive)
         details["row_counts"]["p4_fitting"] = len(cohorts["p4_fitting"])
+    if front_bn_archive is not None:
+        cohorts['p4_front_bn_engineering'], details['p4_front_bn_engineering'] = p4_front_bn_engineering(front_bn_archive)
+        details['row_counts']['p4_front_bn_engineering'] = len(cohorts['p4_front_bn_engineering'])
     out.mkdir()
     outputs = {"summary.json": details, "index.json": dict(pins=PINS, legacy_joint=joint.RAW_PINS,
         tables={k:f"{k}.json" for k in cohorts}, retained_wp07_members=conditional["original_tables"],
@@ -440,6 +508,8 @@ def publish(runs, receipts, out, producer, p4_archive=None):
         missing_means="unavailable or undefined in the authorized receipt; no ranking or imputation")}
     if p4_archive is not None:
         outputs["index.json"]["p4_fitting_source"] = details["p4_fitting"]["input_receipts"]
+    if front_bn_archive is not None:
+        outputs['index.json']['p4_front_bn_engineering_source'] = details['p4_front_bn_engineering']['input_receipts']
     outputs.update({f"{k}.json": v for k,v in cohorts.items()})
     for name,value in outputs.items():
         write_json(out / name, value)
@@ -452,6 +522,8 @@ def main(argv=None):
     for flag in ("runs", "receipts", "out"):
         parser.add_argument("--" + flag, required=True, type=Path)
     parser.add_argument("--p4-fitting-archive", type=Path, help="Add the accepted HongHu #470 development fitting archive")
+    parser.add_argument('--p4-front-bn-engineering', type=Path,
+                        help='Add the sealed synthetic fixed-120 DomainBN engineering evidence')
     parser.add_argument("--expected-commit", required=True)
     args = parser.parse_args(argv)
     code = code_snapshot()
@@ -459,13 +531,14 @@ def main(argv=None):
     runs, receipts = args.runs.resolve(strict=True), args.receipts.resolve(strict=True)
     out = external_directory(args.out)
     fitting = args.p4_fitting_archive.resolve(strict=True) if args.p4_fitting_archive else None
-    input_roots = (runs, receipts) if fitting is None else (runs, receipts, fitting)
+    front_bn = args.p4_front_bn_engineering.resolve(strict=True) if args.p4_front_bn_engineering else None
+    input_roots = (runs, receipts, *(path for path in (fitting, front_bn) if path is not None))
     require(sys.platform == "linux" and code["commit"] == args.expected_commit and not out.exists()
             and all(out != root and root not in out.parents and out not in root.parents for root in input_roots),
             "Use the clean expected Linux checkout and a fresh output outside the archive roots")
     with TemporaryDirectory(prefix=".wp12-index-", dir=out.parent) as scratch:
         result = Path(scratch) / "result"
-        pins = publish(runs, receipts, result, code["commit"], fitting)
+        pins = publish(runs, receipts, result, code["commit"], fitting, front_bn_archive=front_bn)
         require_frozen_code(code)
         result.rename(out)
     print(json.dumps(pins, sort_keys=True))
