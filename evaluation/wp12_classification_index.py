@@ -482,7 +482,7 @@ def p4_front_bn_engineering(archive):
         historical_fitting_table='p4_fitting.json uses the separately accepted 1500-update protocol')
 
 
-def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=None):
+def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=None, wp04_duration_archive=None):
     factorial, matches = joint_factorial(runs, receipts)
     light = lightweight(receipts)
     legacy_rows, legacy_coverage = native_results(receipts)
@@ -500,6 +500,12 @@ def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=
     if front_bn_archive is not None:
         cohorts['p4_front_bn_engineering'], details['p4_front_bn_engineering'] = p4_front_bn_engineering(front_bn_archive)
         details['row_counts']['p4_front_bn_engineering'] = len(cohorts['p4_front_bn_engineering'])
+    if wp04_duration_archive is not None:
+        from evaluation import wp12_wp04_duration as duration
+
+        record = load(wp04_duration_archive, duration.NAME, duration.PIN)
+        cohorts["wp04_duration"], details["wp04_duration"] = duration.recount(record, count_metrics)
+        details["row_counts"]["wp04_duration"] = len(cohorts["wp04_duration"])
     out.mkdir()
     outputs = {"summary.json": details, "index.json": dict(pins=PINS, legacy_joint=joint.RAW_PINS,
         tables={k:f"{k}.json" for k in cohorts}, retained_wp07_members=conditional["original_tables"],
@@ -510,6 +516,8 @@ def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=
         outputs["index.json"]["p4_fitting_source"] = details["p4_fitting"]["input_receipts"]
     if front_bn_archive is not None:
         outputs['index.json']['p4_front_bn_engineering_source'] = details['p4_front_bn_engineering']['input_receipts']
+    if wp04_duration_archive is not None:
+        outputs["index.json"]["wp04_duration_source"] = details["wp04_duration"]["input_receipts"]
     outputs.update({f"{k}.json": v for k,v in cohorts.items()})
     for name,value in outputs.items():
         write_json(out / name, value)
@@ -524,6 +532,8 @@ def main(argv=None):
     parser.add_argument("--p4-fitting-archive", type=Path, help="Add the accepted HongHu #470 development fitting archive")
     parser.add_argument('--p4-front-bn-engineering', type=Path,
                         help='Add the sealed synthetic fixed-120 DomainBN engineering evidence')
+    parser.add_argument("--wp04-duration-archive", type=Path,
+                        help="Add the accepted Xuzhou 12/24-update development comparison")
     parser.add_argument("--expected-commit", required=True)
     args = parser.parse_args(argv)
     code = code_snapshot()
@@ -532,13 +542,15 @@ def main(argv=None):
     out = external_directory(args.out)
     fitting = args.p4_fitting_archive.resolve(strict=True) if args.p4_fitting_archive else None
     front_bn = args.p4_front_bn_engineering.resolve(strict=True) if args.p4_front_bn_engineering else None
-    input_roots = (runs, receipts, *(path for path in (fitting, front_bn) if path is not None))
+    duration = args.wp04_duration_archive.resolve(strict=True) if args.wp04_duration_archive else None
+    input_roots = (runs, receipts, *(path for path in (fitting, front_bn, duration) if path is not None))
     require(sys.platform == "linux" and code["commit"] == args.expected_commit and not out.exists()
             and all(out != root and root not in out.parents and out not in root.parents for root in input_roots),
             "Use the clean expected Linux checkout and a fresh output outside the archive roots")
     with TemporaryDirectory(prefix=".wp12-index-", dir=out.parent) as scratch:
         result = Path(scratch) / "result"
-        pins = publish(runs, receipts, result, code["commit"], fitting, front_bn_archive=front_bn)
+        pins = publish(runs, receipts, result, code["commit"], fitting, front_bn_archive=front_bn,
+                       wp04_duration_archive=duration)
         require_frozen_code(code)
         result.rename(out)
     print(json.dumps(pins, sort_keys=True))
