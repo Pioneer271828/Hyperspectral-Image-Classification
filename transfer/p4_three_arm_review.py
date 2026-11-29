@@ -11,6 +11,7 @@ from evaluation.wp12_cost_primitives import timing_summary
 from research_runtime import hash_file, require_frozen_code, write_json
 from transfer import p4_coverage_batch as batch, p4_runtime_device as device, p4_three_arm_contract as contract
 from transfer.g2_contract import read_pinned
+from transfer import p4_front_bn
 
 
 HEADS = ('fused', 'graph', 'cnn')
@@ -130,6 +131,19 @@ def paired_outcomes(rows, *, train_support_per_class=5):
     return comparisons
 
 
+def front_bn_development_outcomes(rows):
+    cases = {(row['case']['model_seed'], row['case']['front_bn']): row for row in rows}
+    comparisons = []
+    for seed in contract.SEEDS:
+        control, treatment = (cases[seed, mode]['fit']['last']['val']['heads'] for mode in p4_front_bn.MODES)
+        for head in HEADS:
+            before, after = control[head], treatment[head]
+            comparisons.append({'seed': seed, 'head': head, 'nll_delta': after['nll'] - before['nll'],
+                'oa_delta_pp': 100 * (after['oa'] - before['oa']),
+                'recall_delta_pp': [100 * (new - old) for old, new in zip(before['recall'], after['recall'], strict=True)]})
+    return comparisons
+
+
 def review(scope_path, scope_sha, execution, acceptance_path, acceptance_sha, out, code):
     """Authenticate the full accepted matrix before publishing a fresh result."""
     from transfer import p4_full_budget_campaign as campaign, p4_full_budget_registration as registration
@@ -137,7 +151,8 @@ def review(scope_path, scope_sha, execution, acceptance_path, acceptance_sha, ou
     scope, _ = registration.load(scope_path, scope_sha, code)
     fit = scope.get('fit')
     device.require(fit is not None and fit['variant'] != 'long_synthetic',
-                   'A complete three-arm matrix is required for fitting review')
+                   'A complete paired matrix is required for fitting review')
+    front_bn = fit['variant'] in p4_front_bn.VARIANTS
     contract.registered_for_dispatch(scope, execution)
     execution = batch.sibling(execution, scope_path)
     acceptance_path = Path(acceptance_path).resolve()
@@ -145,11 +160,11 @@ def review(scope_path, scope_sha, execution, acceptance_path, acceptance_sha, ou
     receipt = read_pinned(acceptance_path, acceptance_sha)
     device.require(receipt['status'] == 'passed' and receipt['scope_sha256'] == scope_sha
                    and receipt['producer_commit'] == code['commit'] and receipt['fit_variant'] == fit['variant']
-                   and receipt['cases'] == 9 and receipt['pairs'] == 3
+                   and receipt['cases'] == (6 if front_bn else 9) and receipt['pairs'] == 3
                    and receipt['optimizer_updates'] == scope['budget']['planned_optimizer_updates']
                    and receipt['audit_optimizer_updates'] == 0
                    and receipt['raw_gt_loaded'] is receipt['query_accessed'] is False,
-                   'Fitting review requires the complete accepted nine-case matrix')
+                   'Fitting review requires the complete accepted paired matrix')
     with device.lease(execution / '.coordinator.lock'):
         rows, pins = [], {**receipt['protected_files'], str(acceptance_path): acceptance_sha}
         expected_audits = {str(campaign.bound_folder(execution, case) / 'audit.json') for case in scope['cases']}
@@ -166,18 +181,21 @@ def review(scope_path, scope_sha, execution, acceptance_path, acceptance_sha, ou
             rows.append(row)
         support = {row['populations']['train']['per_class'] for row in rows}
         device.require(support == {contract.ROLE[1]}, 'Fitting train support differs')
-        comparisons = paired_outcomes(rows, train_support_per_class=contract.ROLE[1])
+        comparisons = None if front_bn else paired_outcomes(rows, train_support_per_class=contract.ROLE[1])
         # The readouts come from the independent worker replay, with one fixed selected state per case.
         result = {'schema': SCHEMA, 'status': 'passed', 'scope_sha256': scope_sha,
                   'acceptance_sha256': acceptance_sha, 'producer_commit': code['commit'],
                   'synthetic': scope['synthetic'], 'classes': fit['classes'], 'optimizer_updates': 0,
                   'verified_training_updates': sum(r['optimizer_updates'] for r in rows),
                   'last_step_selections': sum(row['fitting']['selected_is_last'] for row in rows),
-                  'primary_conditions': list(contract.UNSEEN), 'protection': contract.PROTECTION,
+                  'primary_conditions': fit['primary_conditions'], 'protection': fit['protection'],
                   'comparisons': comparisons,
                   'hypothesis_supported': (all(row['passed'] for row in comparisons.values())
                                            if fit['research_inference'] else None),
                   'rows': rows, 'raw_gt_loaded': False, 'query_accessed': False}
+        if front_bn:
+            result.update(fixed_endpoint_step=120, independent_confirmation=None,
+                          development_comparisons=front_bn_development_outcomes(rows))
         batch.check_pins(pins)
         require_frozen_code(code)
         out = batch.sibling(out, scope_path)

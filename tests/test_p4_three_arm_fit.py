@@ -33,10 +33,10 @@ def fitting_schema(classes):
         yield
 
 
-def setup(root, classes, code, variant, *, gpus=(), qualifications=()):
+def setup(root, classes, code, variant, *, gpus=(), qualifications=(), shape=(96, 96)):
     source = root / 'inputs'
     source.mkdir()
-    parent, _, _ = fixture(source, classes=classes)
+    parent, _, _ = fixture(source, classes=classes, shape=shape)
     prior = source / 'prior.json'
     write_json(prior, {'status': 'passed', 'query_accessed': False,
                        'protected_files': {str(parent): hash_file(parent)}})

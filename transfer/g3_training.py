@@ -120,9 +120,11 @@ def _forward(model,scene,tile,*,observation_view=None,metadata_missing=False,mul
 
 
 def _update(model,scene,tile,local_labels,config,optimizer,head_only=False,*,observation_view=None,
-            metadata_missing=False,return_coverage_info=False):
+            metadata_missing=False,return_coverage_info=False,frozen_front_bn=()):
     model.train()
     if head_only:model.backbone.eval()
+    for norm in frozen_front_bn:
+        norm.eval()
     optimizer.zero_grad(set_to_none=True)
     view_args = {} if observation_view is None else {'observation_view':observation_view}
     if metadata_missing:
