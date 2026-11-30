@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "source_commit": "e975e337d2667893aeda8a2c2c1e7153a9bec36a",
+  "source_hash": "98abddadd18231639126a0e37a49b7149ceab3f828d612ff506a2bef0dc56eee",
+  "plan_sha256": "de7e38acc032e82902bd008ca7d48aea7257e787c7d90c9a9361fb6d09c3167e",
+  "observations_sha256": "9d6abec79c2ca03296806c8969b030a6641f2b1cdf2ae84292422f0e3fb1c27e",
+  "proofs": {
+    "reference": "c9bbb40adbd4a90f2146329d0b2c2f017a9a17e52fb3d84696bae118657f9cbe",
+    "optimized": "eedd92f8f16ea76766eeb5cc041bb07a97f6c5adb4bba332c3aae9551c4d434b"
+  },
+  "prior_cuda_endpoint_hashes": "de433345e10c807fbe7ebb1b175765cb365fcb97a41701653e61a5db021333dd",
+  "prior_v5_counts": "b172b611cd7bfc022f8ac7ddfe409de043791fbd97b39a850f2b29271ebc90ba",
+  "weights": {
+    "fp32": "35e3e2fc2625dff7262805b8343a9a93132440d34c67387a24e53c08002d7528",
+    "qat-first": "cd84fc9430d9d080335242526c0912fac6afd9b9170261247254e3dfde63e945"
+  },
+  "gpu": "GPU-229ce2eb-b675-cdfb-f7a7-d871f8200709",
+  "partition": "native",
+  "routes": "fixed_full_five_ordered_tiles",
+  "points_per_head": 3920,
+  "quantized_layer": "backbone.CNN_Branch.0.point_conv",
+  "arms": ["budget-fp32", "reference", "optimized"],
+  "warmup_scans": 1,
+  "warm_measured_scans": 6,
+  "cold_measured_scans": 3,
+  "session_contract": "one authentic whole five-tile scan per arrival, publish only after its selected path succeeds",
+  "fallback": "existing qualified source entire-scan FP32 replay if the integer backend is unavailable or fails",
+  "new_qualification": false,
+  "independent_confirmation": false
+}

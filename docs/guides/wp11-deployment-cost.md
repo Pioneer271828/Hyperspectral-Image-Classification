@@ -69,6 +69,10 @@ printf '%s\n' '{"seq":0,"fixture_id":4,"kind":"known"}' '{"seq":1,"fixture_id":9
 
 ### WP10 冻结压缩生产暖态
 
+已验收的徐州单层 INT8 可用 `scripts/run_wp10_fixed_session.py` 做五块整扫的常驻进程对照。每一条输入行只有连续的 `seq`，对照两版已合格整数实现与原同预算 FP32。每扫重新校验并装载原胶囊，在原执行器跑固定重路和既有整扫 FP32 回退，通过旧设备端点指纹后再提交。入口使用原冻结的源码、观测、两个各自的证明和物理 GPU 身份。原默认精度由原入口继续决定。
+
+资格、重复数和限制见[固定会话计划](../references/wp10-fixed-precision-session.json)。`scripts/benchmark_wp10_precision_session.py` 做常驻进程与新进程的到达至发布计时。逐层输出差异与实际整数内核在单独的 `scripts/audit_wp10_precision_session.py` 检查。V5 逐类保护通过新旧端点身份继承原回执。
+
 同一授权 LXC 的干净检出，沿用上文 CPU 变量。供给已发布的 WP10 低秩清单和旧独立 CPU 成本回执的绝对路径及 SHA。候选为原三恢复种子各自的 dense 与 r16，端到端暖态每次重新读取已发布的观测包。
 
 ~~~bash
