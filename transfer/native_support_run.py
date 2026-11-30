@@ -69,7 +69,8 @@ class NativeSupportRun(CurriculumRun):
                 raise ValueError("Bank source, observation or role differs")
             selector = (make_selector(entry, trial, trial["support_seed"]) if live is None else
                         NativeLiveSlots(entry, live, trial["support_seed"], plan.updates))
-            if selector.schedule.updates != plan.updates:
+            updates = selector.schedule.updates if live is None else selector.updates
+            if updates != plan.updates:
                 raise ValueError("Context budget differs from exposure")
             if roles[key]["role"] == "devval":
                 self.devval[key] = selector
@@ -123,8 +124,16 @@ class NativeSupportRun(CurriculumRun):
     def _check_extensions(self):
         if self.baseline_hash != state_hash(self.baseline) or self.spec["regional_support"] != self._contract_extensions()["regional_support"]:
             raise ValueError("Native support initialization or contract changed")
-        if self.live is not None and self.spec["live_regional_support"] != self.live:
-            raise ValueError("Live refresh contract changed")
+        if self.live is not None:
+            if self.spec["live_regional_support"] != self.live:
+                raise ValueError("Live refresh contract changed")
+            latest = {str(row["tile_id"]): row["support"]["snapshot"] for row in self.history}
+            for tile, selector in self.train.items():
+                snapshot = selector.snapshot()
+                if snapshot != latest.get(tile, snapshot) or (tile not in latest and snapshot["step"]):
+                    raise ValueError("Active per-tile support differs from authenticated history")
+            if any(selector.step or selector.epoch for selector in self.devval.values()):
+                raise ValueError("Validation changed its fixed local support")
 
     def step(self):
         if self.live is None:
