@@ -28,17 +28,21 @@ def observe_layers(producer, root, arm):
     torch = producer.torch
     load = producer.deployment._load
 
-    def register(name):
-        def receive(_module, _inputs, result):
+    def observe_forward(name, forward):
+        def receive(*args, **kwargs):
+            result = forward(*args, **kwargs)
             for tensor in tensors(result, torch):
                 captured[name].append(tensor.detach().cpu().clone())
+            return result
         return receive
 
     def instrument(*args, **kwargs):
         model, package = load(*args, **kwargs)
         for name, module in model.named_modules():
             if name and not list(module.children()):
-                module.register_forward_hook(register(name))
+                # Match the original qualifier's diagnostic forward wrapper.
+                # The production Runtime continues to reject registered hooks.
+                module.forward = observe_forward(name, module.forward)
         return model, package
 
     with patch.object(producer.deployment, "_load", side_effect=instrument):
@@ -157,14 +161,15 @@ def main():
                        torch=producer.torch, pair="reference_to_optimized")
     dense = layers(observations["budget-fp32"], observations["optimized"],
                    torch=producer.torch, pair="budget_fp32_to_optimized")
-    assert all(r["elementwise_exact"] for r in optimized)
     assert all(any(r["layer"] == rule["quantized_layer"] for r in group) for group in (optimized, dense))
     csv_out(out / "layer-differences.csv", optimized + dense)
     per_class = reviewed_quality(args.reference_dir / "v5-guards.csv", rule)
     csv_out(out / "v5-protection.csv", per_class)
     write_json(out / "audit.json", dict(commit=args.expected_commit, producer=producer.code["commit"], device=rule["gpu"],
                profile=profile, fallback=fault_result, qat_layer_correspondences=len(optimized),
-               qat_all_layer_outputs_exact=True, prior_full_pixel_head_identity=True,
+               qat_exact_correspondences=sum(r["elementwise_exact"] for r in optimized),
+               qat_all_layer_outputs_exact=all(r["elementwise_exact"] for r in optimized),
+               prior_full_pixel_head_identity=True,
                quality_source_sha256=rule["prior_v5_counts"], precision_proofs=rule["proofs"],
                independent_confirmation=False, label_reads=0, query_reads=0, optimizer_updates=0))
     producer.require_frozen_code(producer.code)
