@@ -26,6 +26,18 @@ def main():
     registration = actions.add_parser("register")
     registration.add_argument("--root", required=True)
     registration.add_argument("--live-device", help="Opt into matched live refresh on cpu or an explicit GPU UUID")
+    qualify = actions.add_parser("pair-qualify")
+    qualify.add_argument("--runs", required=True)
+    qualify.add_argument("--out", required=True)
+    qualify.add_argument("--devices",nargs=2,required=True)
+    for name in ("pair-queue","pair-worker"):
+        queue = actions.add_parser(name)
+        queue.add_argument("--runs",required=True)
+        queue.add_argument("--queue",nargs=2,required=True)
+        if name=="pair-queue":
+            queue.add_argument("--workers",type=int,default=3)
+        else:
+            queue.add_argument("--case",required=True)
     for name in ("pair-prepare", "pair-zero-audit", "pair-stage", "pair-audit", "pair-summarize"):
         pair = actions.add_parser(name)
         pair.add_argument("--runs", required=True)
@@ -80,7 +92,15 @@ def main():
     if code["commit"] != args.expected_commit:
         parser.error("Exact frozen experiment SHA required")
     require_frozen_code(code)
-    if args.action.startswith("pair-"):
+    if args.action in ("pair-qualify","pair-queue","pair-worker"):
+        from transfer import native_live_pair_queue as queue
+        if args.action=="pair-qualify":
+            result=queue.qualify(args.runs,args.out,code,args.devices)
+        elif args.action=="pair-queue":
+            result=queue.queue_run(args.runs,pin(args.queue),code,args.workers)
+        else:
+            result=queue.worker(args.runs,pin(args.queue),code,args.case)
+    elif args.action.startswith("pair-"):
         from transfer import native_live_pair as design, native_live_pair_execution as pair
         if args.action == "pair-prepare":
             result = design.prepare(args.runs,args.out,code)

@@ -8,14 +8,15 @@ import numpy as np
 import torch
 
 from evaluation.frozen_training_stages import json_pin
-from joint_training import _run_lock
+from model.research_config import digest
 from research_runtime import external_directory
-from scripts.run_native_released_points import arithmetic, check_real_route
-from transfer import native_scale_training as training, registered_development as dev
+from scripts.run_native_released_points import arithmetic
+from transfer import native_long_run as journal, native_scale_training as training, registered_development as dev
 from transfer.g3_training import state_hash
+from transfer.native_coverage_queue import case_lock
 from transfer.native_live_pair import ARMS, HEADS, PLAN, SEEDS, PairedRefreshProvider, approval
-from transfer.native_scale_campaign import packet
-from transfer.p4_runtime_device import gate
+from transfer.p4_runtime_device import snapshot
+from transfer.wp_paired_structure_run import memory, write_once
 
 
 def _scope(root, destination, proposal, release, code, scene, seed):
@@ -31,50 +32,86 @@ def _provider(root, destination, proposal, release, code, scene, seed, arm, scop
                                  token=token,destination=destination/arm)
 
 
-def stage(root, destination, proposal, release, code, scene, seed, arm, phase):
+def stage(root, destination, proposal, release, code, scene, seed, arm, phase, *, inject_oom=False):
     root,destination,scope,token = _scope(root,destination,proposal,release,code,scene,seed)
     if phase not in ("prefix","resume","completed"):
         raise ValueError("WP08 requires the approved split path")
     provider = _provider(root,destination,proposal,release,code,scene,seed,arm,scope,token)
     folder = provider.destination
-    folder.mkdir(parents=True,exist_ok=True)
+    folder.parent.mkdir(parents=True,exist_ok=True)
     uuid = token["physical_uuid"]
-    with _run_lock(folder), arithmetic(root,uuid) as execution:
-        prior_phase = check_real_route(folder,phase)
+    if inject_oom and (scope["engineering_fixture"] is None or uuid is None or phase != "resume"):
+        raise ValueError("OOM injection is only available in the separate CUDA engineering run")
+    telemetry = snapshot(uuid) if uuid else None
+    with case_lock(folder), arithmetic(root,uuid,telemetry_only=uuid is not None) as execution, journal.drain_on_signal() as drain:
         spec = provider.contract(scope["classes"],seed,arm,1,code["commit"],numeric=execution.numeric)
         path = folder/"registration.json"
-        registration = dev._pin(path) if path.is_file() else dev._json_new(path,spec)
-        if json_pin(root,registration) != spec:
-            raise ValueError("Registered scope changed after consuming a prior phase")
-        if uuid is not None:
-            gate(uuid)
-        prior = None
-        if prior_phase is not None:
-            receipt = json_pin(root,dev._pin(folder/f"{prior_phase}.json"))
-            prior_updates = spec["prefix"] if prior_phase == "prefix" else spec["steps"]-spec["prefix"]
-            if (receipt["registration"] != registration or receipt["phase"] != prior_phase
-                    or Path(receipt["checkpoint"]["path"]) != folder/f"{prior_phase}.pt"
-                    or receipt["updates"] != prior_updates or receipt["query"] or receipt["raw_gt"]):
-                raise ValueError("WP08 checkpoint belongs to another interval")
-            prior = packet(receipt["checkpoint"],root)
-        dev._json_new(folder/f"{phase}.intent.json",dict(registration=registration,phase=phase))
-        checkpoint = folder/f"{phase}.pt"
+        registration = write_once(root,path,spec)
+        contract = digest(spec)
+        rows = journal.checkpoints(root,folder,contract,steps=spec["steps"])
+        first = rows[-1]["step"] if rows else 0
+        limit = spec["prefix"] if phase == "prefix" else spec["steps"]
+        if (phase=="resume" and first<spec["prefix"]) or (phase=="completed" and first!=spec["steps"]):
+            raise ValueError("WP08 checkpoint belongs to another interval")
+        if phase=="completed":
+            previous=journal.packet(root,rows[-1]["pin"])["training"]
+            run=training.Run(spec,code["commit"],execution=execution,released=provider)
+            run.restore(previous,first)
+            if not training._exact(previous,run.pack()):
+                raise ValueError("Completed WP08 re-entry changed state")
+            receipt=write_once(root,folder/"completed.json",dict(registration=registration,checkpoint=rows[-1]["pin"],
+                                                                 cursor=first,new_updates=0))
+            return dict(status="complete",updates=0,receipt=receipt)
+        if first>=limit:
+            return dict(status="complete",updates=0,cursor=first)
         try:
-            observed = training.execute(spec,phase,checkpoint,code["commit"],prior,
-                execution=execution,released=provider)
-        except Exception as error:
-            dev._json_new(folder/f"{phase}.failed.json",dict(registration=registration,phase=phase,
-                                                          error=type(error).__name__))
-            raise
-        return dev._json_new(folder/f"{phase}.json",dict(observed,registration=registration,
-            checkpoint=dev._pin(checkpoint),raw_gt=False,query=False))
+            memory(execution,reset=True)
+            started=perf_counter()
+            run=training.Run(spec,code["commit"],execution=execution,released=provider)
+            if rows:
+                run.restore(journal.packet(root,rows[-1]["pin"])["training"],first)
+            else:
+                prior=dict(run.timing)
+                run.start()
+                rows.append(journal.append(folder,run,None,0,0,contract,prior,"initial",started,
+                                            cuda_peak=memory(execution)))
+            cursor=first
+            while cursor<limit and drain["requested"] is None:
+                memory(execution,reset=True)
+                begin,started,prior=cursor,perf_counter(),dict(run.timing)
+                until=min(limit, cursor+16, next(x for x in spec["events"] if x>cursor))
+                for event in spec["training"][cursor:until]:
+                    if drain["requested"]:
+                        break
+                    run.update(event)
+                    cursor=event["step"]
+                    if inject_oom and not (folder/"oom-0001.json").exists():
+                        raise torch.OutOfMemoryError("engineering injection after one in-memory update")
+                if begin==cursor:
+                    break
+                provider.bank.verify_authority(provider.bank.pin)
+                rows.append(journal.append(folder,run,rows[-1]["pin"]["sha256"],begin,cursor,contract,prior,
+                    drain["requested"] or ("complete" if cursor==spec["steps"] else "interval"),started,
+                    cuda_peak=memory(execution)))
+            return dict(status="complete" if cursor==limit else "drained",updates=cursor-first,cursor=cursor,
+                        telemetry=telemetry)
+        except torch.OutOfMemoryError:
+            current=journal.checkpoints(root,folder,contract,steps=spec["steps"])
+            last=current[-1] if current else None
+            index=len(list(folder.glob("oom-*.json")))+1
+            saved=0 if last is None else last["step"]
+            pin=dev._json_new(folder/f"oom-{index:04d}.json",dict(registration=registration,phase=phase,
+                kind="synthetic_injection" if inject_oom else "allocator",physical_uuid=uuid,telemetry=telemetry,
+                cursor=saved,checkpoint=None if last is None else last["pin"],uncommitted_state_discarded=True))
+            return dict(status="waiting_oom",updates=saved-first,cursor=saved,receipt=pin)
 
 
 @torch.no_grad()
 def audit(root, destination, proposal, release, code, scene, seed):
     root,destination,scope,token = _scope(root,destination,proposal,release,code,scene,seed)
     result = {}
-    with arithmetic(root,token["physical_uuid"]) as numeric:
+    uuid=token["physical_uuid"]
+    with arithmetic(root,uuid,telemetry_only=uuid is not None) as numeric:
         for arm in ARMS:
             provider = _provider(root,destination,proposal,release,code,scene,seed,arm,scope,token)
             folder = provider.destination
@@ -82,16 +119,12 @@ def audit(root, destination, proposal, release, code, scene, seed):
             spec = provider.contract(scope["classes"],seed,arm,1,code["commit"],numeric=numeric.numeric)
             if json_pin(root,path) != spec:
                 raise ValueError("Published run registration differs")
-            phases = {}
-            for phase, n in (("prefix",scope["visit_period"]),("resume",scope["steps"]-scope["visit_period"]),("completed",0)):
-                phases[phase] = json_pin(root,dev._pin(folder/f"{phase}.json"))
-                entry = phases[phase]
-                if entry["phase"] != phase or entry["registration"] != path or entry["updates"] != n:
-                    raise ValueError("Independent audit found an incomplete interval")
-            state = packet(phases["completed"]["checkpoint"],root)
-            previous = packet(phases["resume"]["checkpoint"],root)
-            if not training._exact(state,previous):
-                raise ValueError("Completed WP08 re-entry differs from trained checkpoint")
+            rows=journal.checkpoints(root,folder,digest(spec),steps=scope["steps"],read_all=True)
+            done=json_pin(root,dev._pin(folder/"completed.json"))
+            if (not rows or rows[-1]["step"]!=scope["steps"] or done!={"registration":path,
+                "checkpoint":rows[-1]["pin"],"cursor":scope["steps"],"new_updates":0}):
+                raise ValueError("Independent audit found an incomplete checkpoint lineage")
+            state=rows[-1]["item"]["training"]
             run = training.Run(spec,code["commit"],execution=numeric,released=provider)
             run.restore(state,scope["steps"])
             endpoints = {}
@@ -113,9 +146,14 @@ def audit(root, destination, proposal, release, code, scene, seed):
                         per_class_correct=matrix.diagonal().tolist(),confusion=matrix.tolist())
                 endpoints[label]=dict(step=index,heads=heads)
             result[arm] = dict(endpoints=endpoints,updates=scope["steps"],timing={
-                phase: row["timing"] for phase,row in phases.items()},reentry_updates=0)
-    return dev._json_new(destination/"wp08-independent-audit.json",dict(schema=PLAN,scope="released_development",
+                str(row["step"]): dict(**row["timing"],wall_seconds=row["wall_seconds"],
+                    **{f"peak_{k}_bytes":v for k,v in row.get("cuda_peak",{}).items()}) for row in rows},
+                reentry_updates=0)
+    engineering=scope["engineering_fixture"] is not None
+    return write_once(root,destination/"wp08-independent-audit.json",dict(schema=PLAN,
+        scope="synthetic_engineering" if engineering else "released_development",
         proposal=proposal, scene=scene, seed=seed, planned_updates=token["updates"], actual_updates=token["updates"],
+        real_updates=0 if engineering else token["updates"],
         audit_updates=0,raw_gt=False,query=False,fixed_validation="fixed_local_topology_live_values",arms=result))
 
 
@@ -125,7 +163,7 @@ def summarize(root, proposal, audit_pins, output):
     if plan["schema"] != PLAN or plan["query"] or plan["actual_updates"]:
         raise ValueError("Expected read-only WP08 paired proposal")
     values = [json_pin(root,pin) for pin in audit_pins]
-    if (any(row["proposal"]!=proposal or row["scope"]!="released_development" or row["query"]
+    if (any(row["proposal"]!=proposal or row["scope"]!=plan["scope"] or row["query"]
             or row["raw_gt"] or row["audit_updates"] or set(row["arms"])!=set(ARMS)
             or row["scene"] not in plan["scopes"] or row["seed"] not in SEEDS
             or row["actual_updates"] != plan["scopes"][row["scene"]]["steps"]*len(ARMS)
@@ -156,12 +194,22 @@ def summarize(root, proposal, audit_pins, output):
                         writer.writerow((scene,row["seed"],arm,label,head,score["correct"],score["n"],guard))
     with (output/"stage-cost.csv").open("x",encoding="utf-8",newline="") as stream:
         writer=csv.writer(stream)
-        writer.writerow(("scene","seed","arm","phase","component","seconds"))
+        writer.writerow(("scene","seed","arm","cursor","component","value","unit"))
         for row in values:
             for arm,evidence in row["arms"].items():
                 for phase,timing in evidence["timing"].items():
                     for component,value in sorted(timing.items()):
-                        writer.writerow((row["scene"],row["seed"],arm,phase,component,value))
+                        writer.writerow((row["scene"],row["seed"],arm,phase,component,value,
+                                         "bytes" if component.endswith("_bytes") else "seconds"))
+    with (output/"per-class.csv").open("x",encoding="utf-8",newline="") as stream:
+        writer=csv.writer(stream)
+        writer.writerow(("scene","seed","arm","endpoint","head","class","correct","support"))
+        for row in values:
+            for arm,evidence in row["arms"].items():
+                for endpoint,item in evidence["endpoints"].items():
+                    for head,score in item["heads"].items():
+                        for i,(total,correct) in enumerate(zip(score["confusion"],score["per_class_correct"],strict=True),1):
+                            writer.writerow((row["scene"],row["seed"],arm,endpoint,head,i,correct,sum(total)))
     with (output/"paired-effects.csv").open("x",encoding="utf-8",newline="") as stream:
         writer=csv.writer(stream)
         writer.writerow(("scene","seed","comparison","endpoint","head","correct_delta","n",
@@ -181,7 +229,7 @@ def summarize(root, proposal, audit_pins, output):
                                           for i in focus)
                         writer.writerow((scene,row["seed"],comparison,endpoint,head,left["correct"]-right["correct"],
                                          left["n"],focus_delta))
-    return dev._json_new(output/"receipt.json",dict(schema=PLAN,planned_updates=plan["planned_updates"],
+    return dev._json_new(output/"receipt.json",dict(schema=PLAN,scope=plan["scope"],planned_updates=plan["planned_updates"],
         actual_updates=sum(v["actual_updates"] for v in values),paired_audits=len(values),
         complete_three_seed_scene={s:{v["seed"] for v in values if v["scene"]==s}==set(SEEDS) for s in plan["scopes"]},
         query=False,raw_gt=False, files={f.name:dev._pin(f)["sha256"] for f in sorted(output.glob("*.csv"))}))

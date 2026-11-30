@@ -29,9 +29,10 @@ from transfer.native_support import NativeSupportModel, forward_released_observa
 from transfer.p4_runtime_device import CPU, CUDA_FP64_WEIGHT, UUID
 
 
-PLAN = "wp08_native_live_released_pair_proposal_v1"
-RELEASE = "wp08_native_live_released_pair_authorization_v1"
-FORMAT = "wp08_native_live_released_pair_checkpoint_v1"
+PLAN = "wp08_native_live_released_pair_proposal_v2"
+RELEASE = "wp08_native_live_released_pair_authorization_v2"
+ENGINEERING_RELEASE = "wp08_native_live_pair_engineering_only_v2"
+FORMAT = "wp08_native_live_released_pair_checkpoint_v2"
 SEEDS = (64, 512, 2048)
 PASSES = 5
 SCENES = {
@@ -41,7 +42,10 @@ SCENES = {
 }
 
 
-def _open(root, scene):
+def _open(root, scene, fixture=None):
+    if fixture is not None:
+        from transfer.native_live_pair_fixture import open_fixture
+        return open_fixture(root,scene,fixture)
     publication = dict(path=str(root/"wp02-paviau-bank-nov18.json"), sha256=PAVIA_PUBLICATION)
     return open_bank(root, scene, publication=publication if scene == "paviaU" else None)
 
@@ -55,7 +59,7 @@ def _policy(arm, visit_period):
 
 
 def _observation(bank, role, tile, producer):
-    actual, row = from_bank(bank, role, tile, VIEWS["full"], 1, producer)
+    actual, row = from_bank(bank, role, tile, VIEWS["full"], 1, producer,engineering=bank.release.profile=="synthetic")
     points = bind(actual, row, producer, role)
     return actual, points
 
@@ -79,11 +83,13 @@ def _schedule(tiles, seed):
 
 
 @torch.no_grad()
-def prepare(root, output, code):
+def prepare(root, output, code, *, fixture=None):
     root = external_directory(root)
     result = {}
     for name, (scale, classes, ntrain, nval, labeled, focus) in SCENES.items():
-        bank, authority, intake = _open(root, name)
+        bank, authority, intake = _open(root, name, fixture)
+        if fixture is not None:
+            scale,ntrain,nval,labeled=16,2,1,2
         source = intake.baseline
         before = state_hash(source)
         source.backbone.adapter.cache_attention = False
@@ -134,7 +140,9 @@ def prepare(root, output, code):
                 source_state=state_hash(target_head_baseline(source,name,seed)))
         cold = float(sum(costs["devtrain"])) * PASSES + float(sum(costs["devval"])) * (PASSES+1)
         result[name] = dict(graph_scale=scale, classes=classes, visit_period=labeled, steps=PASSES*labeled,
-            source_sha256=before, bank=bank.pin, bank_publication=authority, protected=protect(intake), buffer=gap,
+            source_sha256=before, bank=bank.pin, bank_publication=authority,
+            protected=protect(intake) if fixture is None else [authority], buffer=gap,
+            engineering_fixture=None if fixture is None else str(fixture),
             roles=coverage, tiles=blocks, pairs=pairs, validation=[_event(row["id"]) for row in validation],
             clock=[i*labeled for i in range(PASSES+1)], local_inference="fixed_local_topology_live_values",
             focus_classes=focus, planned_updates=PASSES*labeled*len(SEEDS)*len(ARMS),
@@ -143,6 +151,7 @@ def prepare(root, output, code):
         if state_hash(source) != before:
             raise ValueError("Preflight changed the authenticated source")
     return dev._json_new(external_directory(output), dict(schema=PLAN, decision="proposal_only",
+        scope="released_development" if fixture is None else "synthetic_engineering",
         code={k:code[k] for k in ("commit","source_hash")}, arms=list(ARMS), seeds=list(SEEDS), passes=PASSES,
         distances=list(DISTANCES), scopes=result, planned_updates=sum(r["planned_updates"] for r in result.values()),
         actual_updates=0, query=False, raw_gt=False, new_labels=0,
@@ -166,11 +175,15 @@ def approval(root, proposal_pin, release_pin, code, destination, scene, seed):
     uuid = token.get("physical_uuid")
     if uuid is not None and (not isinstance(uuid,str) or UUID.fullmatch(uuid) is None):
         raise ValueError("Explicit physical pairing GPU required")
-    expected = dict(schema=RELEASE, decision="approved", proposal=proposal_pin,
+    engineering = plan["scope"]=="synthetic_engineering"
+    if plan["scope"] not in ("synthetic_engineering","released_development") or engineering != bool(spec["engineering_fixture"]):
+        raise ValueError("WP08 release scope differs")
+    expected = dict(schema=ENGINEERING_RELEASE if engineering else RELEASE, decision="approved", proposal=proposal_pin,
         producer=code["commit"], source_hash=code["source_hash"], destination=str(destination),
         scene=scene, seed=seed, arms=list(ARMS), updates=len(ARMS)*spec["steps"],
         physical_uuid=uuid, protocol=CPU if uuid is None else CUDA_FP64_WEIGHT,
-        training_route="prefix_resume", raw_gt_authorized=False, query_authorized=False)
+        training_route="durable_queue", resource_policy="physical_lock_and_telemetry", raw_gt_authorized=False,
+        query_authorized=False)
     if token != expected:
         raise ValueError("WP08 execution release does not bind source, complete pairing, budget and destination")
     return plan, token
@@ -190,7 +203,10 @@ class PairedRefreshProvider:
         self.proposal, self.scope, self.code = proposal, spec, code
         self.token, self.approval_pin, self.destination = token, approval_pin, destination
         self.producer = code["commit"]
-        self.bank, authority, self.intake = _open(root, scene)
+        self.engineering = spec["engineering_fixture"] is not None
+        self.bank, authority, self.intake = _open(root, scene,spec["engineering_fixture"])
+        if self.engineering != (self.bank.release.profile == "synthetic"):
+            raise ValueError("WP08 fixture cannot authorize a real bank")
         self.intake.baseline.backbone.adapter.cache_attention = False
         if (self.bank.pin != spec["bank"] or authority != spec["bank_publication"]
                 or state_hash(self.intake.baseline) != spec["source_sha256"]):
@@ -231,9 +247,9 @@ class PairedRefreshProvider:
             supervision=MODE, objective=LOSS, training=self.scope["pairs"][str(seed)]["training"],
             validation=self.scope["validation"], steps=self.steps, prefix=self.epoch_size, events=self.scope["clock"],
             learning_rate=0.0001, module_seed=seed+7321, rng_seed=seed+15000, initialization=_initial(model,source),
-            parameters=sum(p.numel() for p in model.parameters()), edge=EDGE_POLICY, synthetic=False,
+            parameters=sum(p.numel() for p in model.parameters()), edge=EDGE_POLICY, synthetic=self.engineering,
             selection="first_min_released_point_fused_nll", numeric=numeric, bank=self.bank.pin,
-            proposal=self.proposal, release=self.approval_pin, route="prefix_resume", destination=str(self.destination),
+            proposal=self.proposal, release=self.approval_pin, route="durable_queue", destination=str(self.destination),
             registered_graph_scale=self.scope["graph_scale"], architecture=dict(backend="region_support"),
             frozen_stage_protocol=True)
 
