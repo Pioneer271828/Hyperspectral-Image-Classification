@@ -43,7 +43,7 @@ def make(scene):
             representation="raw_fp32",blocked=None))
         arrays[tile]=data
     release=custody.BankRelease(scene,"synthetic",shape,classes,key,metadata,stats,
-        dict(kind=PROFILE),dict(minimum_buffer=2),tuple(rows))
+        dict(kind=PROFILE,shared_state=digest([PROFILE,scene,1911])),dict(minimum_buffer=2),tuple(rows))
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(1911)
         model=MultiDatasetVCASAHGCN({scene:classes},latent_channels=8,adapter_embed_dim=8,

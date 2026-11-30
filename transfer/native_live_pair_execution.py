@@ -163,11 +163,12 @@ def summarize(root, proposal, audit_pins, output):
     if plan["schema"] != PLAN or plan["query"] or plan["actual_updates"]:
         raise ValueError("Expected read-only WP08 paired proposal")
     values = [json_pin(root,pin) for pin in audit_pins]
-    if (any(row["proposal"]!=proposal or row["scope"]!=plan["scope"] or row["query"]
+    if (any(row["schema"]!=PLAN or row["proposal"]!=proposal or row["scope"]!=plan["scope"] or row["query"]
             or row["raw_gt"] or row["audit_updates"] or set(row["arms"])!=set(ARMS)
             or row["scene"] not in plan["scopes"] or row["seed"] not in SEEDS
             or row["actual_updates"] != plan["scopes"][row["scene"]]["steps"]*len(ARMS)
             or row["planned_updates"] != row["actual_updates"]
+            or row["real_updates"] != (row["actual_updates"] if plan["scope"]=="released_development" else 0)
             for row in values)
             or len(values)!=len({(row["scene"],row["seed"]) for row in values})):
         raise ValueError("Different or duplicate paired audits")
@@ -231,6 +232,7 @@ def summarize(root, proposal, audit_pins, output):
                                          left["n"],focus_delta))
     return dev._json_new(output/"receipt.json",dict(schema=PLAN,scope=plan["scope"],planned_updates=plan["planned_updates"],
         actual_updates=sum(v["actual_updates"] for v in values),paired_audits=len(values),
+        real_updates=sum(v["real_updates"] for v in values),
         complete_three_seed_scene={s:{v["seed"] for v in values if v["scene"]==s}==set(SEEDS) for s in plan["scopes"]},
         query=False,raw_gt=False, files={f.name:dev._pin(f)["sha256"] for f in sorted(output.glob("*.csv"))}))
 
