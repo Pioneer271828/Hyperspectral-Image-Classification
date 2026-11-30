@@ -1,6 +1,6 @@
 """Opt-in native VCA and three-head model with second-stage regional support."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from time import perf_counter
 
@@ -204,7 +204,12 @@ def native_forward(model, scene, tile, *, selector=None, capture=False, detail=F
 
     token = _active.set(frame)
     try:
-        with _measure(model.backbone.adapter, "forward", timing, "vca"), _measure(
+        arithmetic = nullcontext()
+        if isinstance(selector, NativeLiveSlots) and next(model.parameters()).is_cuda:
+            from transfer.p4_runtime_device import _CudaGraphKernels, sparse_row_product_weight64
+
+            arithmetic = _CudaGraphKernels(sparse_row_product_weight64)
+        with arithmetic, _measure(model.backbone.adapter, "forward", timing, "vca"), _measure(
                 model.backbone.learnable_graph, "build_graph", timing, "q_a0_build", observe_graph):
             result = _elapsed(timing, "forward", _forward, model, scene, tile, observation_view=observation_view)
         if selector is not None and frame["grid"] != selector.identity["grid"]:

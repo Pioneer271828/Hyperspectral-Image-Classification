@@ -111,7 +111,13 @@ class NativeSupportRun(CurriculumRun):
             scorer_seed=self.selector_seed, parameters=self.added, validation="fixed_step_zero",
             donor=self.donor, original_values="current_native_a0")}
         if self.live is not None:
-            extensions.update(live_regional_support=self.live, device=f"{self.device.type}_fp32")
+            arithmetic = "native_cpu_fp32"
+            if self.device.type == "cuda":
+                from transfer.p4_runtime_device import CUDA_FP64_WEIGHT
+
+                arithmetic = CUDA_FP64_WEIGHT
+            extensions.update(live_regional_support=self.live, native_arithmetic=arithmetic,
+                              device=f"{self.device.type}_fp32")
         return extensions
 
     def _check_extensions(self):

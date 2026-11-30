@@ -9,7 +9,6 @@ import torch
 from evaluation.wp08_remote_slots import seal
 from model.research_config import digest
 from research_runtime import tensor_hash
-from transfer.regional_support_evolution import Schedule
 
 
 ARMS = ("local", "fixed", "random_remote", "spectral_remote", "joint_remote")
@@ -33,7 +32,9 @@ def verify_device(binding):
 
     devices = check_output(["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], text=True).splitlines()
     if (binding not in devices or os.environ.get("CUDA_VISIBLE_DEVICES") != binding
-            or torch.cuda.device_count() != 1 or not torch.are_deterministic_algorithms_enabled()):
+            or os.environ.get("CUBLAS_WORKSPACE_CONFIG") != ":4096:8" or torch.cuda.device_count() != 1
+            or not torch.are_deterministic_algorithms_enabled()
+            or torch.is_deterministic_algorithms_warn_only_enabled()):
         raise ValueError("Deterministic single physical CUDA device must match registration")
     return torch.device("cuda:0")
 
@@ -49,7 +50,7 @@ class NativeLiveSlots:
         self.base = entry["adjacency"].detach().cpu().coalesce()
         self.groups = self.context["partitions"]
         self.centers = np.array(list(np.ndindex(*self.identity["grid"])), dtype=np.float64)
-        self.schedule = Schedule(3, 3, policy["warmup"], 1, policy["every"], updates)
+        self.updates = updates
         self.seed = support_seed
         self.cost = {"refresh_seconds": 0.0, "render_seconds": 0.0}
         self.role = self.context["role"]
@@ -121,7 +122,7 @@ class NativeLiveSlots:
             raise ValueError("Native radius-one topology differs from admitted training context")
         change = None
         if step is not None:
-            if self.role != "devtrain" or not self.step < step <= self.schedule.updates:
+            if self.role != "devtrain" or not self.step < step <= self.updates:
                 raise ValueError("Only increasing admitted training visits may refresh support")
             change = self._record(step, spectra, graph)
         else:
@@ -148,7 +149,7 @@ class NativeLiveSlots:
                     indices=tensor_hash(self._graph_indices("cpu")))
 
     def replay(self, step, snapshot, change):
-        if self.role != "devtrain" or not self.step < step <= self.schedule.updates:
+        if self.role != "devtrain" or not self.step < step <= self.updates:
             raise ValueError("Invalid registered live-support history visit")
         expected = not self.local and self.policy["arm"] != "fixed" and self._epoch(step) > self.epoch
         if expected != (change is not None):

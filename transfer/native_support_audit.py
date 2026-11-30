@@ -236,15 +236,22 @@ def _endpoint(package, pin, case, data, training, *, original=None):
     if (training["validation"]["confusion"] != metrics["fused"]["confusion_matrix"]
             or training["validation"]["nll"] != metrics["fused"]["nll"]):
         raise ValueError("Independent endpoint differs from actual production validation")
-    return dict(step=value["step"], probability_hashes=probabilities, metrics=metrics, sparse_oracle=check,
+    result = dict(step=value["step"], probability_hashes=probabilities, metrics=metrics, sparse_oracle=check,
                 package=package, bytes=Path(package["path"]).stat().st_size,
                 runner_probability_replay=original is not None)
+    if value["version"] == 3:
+        result["calibration"] = dict(normalization="GroupNorm", fitted=False, validation_topology="fixed_local",
+                                     model_unchanged=state_hash(model) == value["state_hash"])
+        if not result["calibration"]["model_unchanged"]:
+            raise ValueError("Frozen validation mutated normalization or model state")
+    return result
 
 
 def load_frozen(pin, frozen, code):
     root, reg = campaign.read_registration(pin, code)
     value = json.loads(dev._read(frozen))
-    if value["registration"] != pin or value["updates"] != reg["maximum_updates"] or value["query"] or value["real_updates"]:
+    if (value["version"] != reg["version"] or value["registration"] != pin
+            or value["updates"] != reg["maximum_updates"] or value["query"] or value["real_updates"]):
         raise ValueError("Frozen publication differs")
     expected = {f"{key}/{arm}" for key, case in reg["cases"].items() for arm in _case_arms(case)}
     if value["rows"].keys() != expected:
@@ -298,3 +305,17 @@ def audit(pin, frozen, code, producer=None, *, output=None):
         producer=reg["code"], consumer=code["commit"], updates=value["updates"], audit_updates=0, query=0,
         synthetic_recall_floor=dict(delta_pp=-2., source="Issue411/PR412 per-class development recall floor used descriptively",
                                     scope="per_class_recall_only", candidate_admission=False), wall_seconds=perf_counter() - started))
+
+
+def live_cost(pin, frozen, code, *, output=None):
+    root, reg, value = load_frozen(pin, frozen, code)
+    if reg["version"] != 3:
+        raise ValueError("Live cost requires a version-three registration")
+    rows = {}
+    for key, row in value["rows"].items():
+        intervals = {name: json.loads(dev._read(receipt)) for name, receipt in row["attempts"].items()}
+        rows[key] = {name: dict(updates=item["new_updates"], timing=item["timing"],
+            seconds=item["update_loop_seconds"], prepare_seconds=item["restore_or_prepare_seconds"])
+            for name, item in intervals.items()}
+    return dev._json_new(root/"cost.json" if output is None else external_directory(output),
+        dict(version=3, registration=pin, freeze=frozen, device=reg["device"], rows=rows, query=0, real_updates=0))

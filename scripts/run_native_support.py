@@ -26,8 +26,12 @@ def main():
     registration = actions.add_parser("register")
     registration.add_argument("--root", required=True)
     registration.add_argument("--live-device", help="Opt into matched live refresh on cpu or an explicit GPU UUID")
-    for name in ("preflight", "stage", "freeze", "audit", "cost", "real-probe", "supplement"):
+    for name in ("preflight", "stage", "freeze", "audit", "cost", "real-probe", "live-real-probe", "supplement"):
         action = actions.add_parser(name)
+        if name == "live-real-probe":
+            action.add_argument("--out", required=True)
+            action.add_argument("--runs", required=True)
+            continue
         if name in ("real-probe", "supplement"):
             action.add_argument("--out", required=True)
         if name == "real-probe":
@@ -39,7 +43,7 @@ def main():
             action.add_argument("--producer-commit")
             action.add_argument("--out")
         if name == "supplement":
-            action.add_argument("--previous-tables", required=True)
+            action.add_argument("--previous-tables")
             for flag in ("audit", "cost", "real", "freeze"):
                 action.add_argument("--" + flag, nargs=2, required=True, metavar=("PATH", "SHA256"))
         if name in ("audit", "cost"):
@@ -68,6 +72,9 @@ def main():
     elif args.action == "real-probe":
         from transfer.native_support_real import probe
         result = probe(args.out, pin(args.prior_wp07), pin(args.prior_wp08), pin(args.curator), code)
+    elif args.action == "live-real-probe":
+        from transfer.native_live_preflight import preflight
+        result = preflight(args.out, args.runs, code)
     elif args.action == "supplement":
         from evaluation.wp12_native_support_evidence import adapt
         result = adapt(args.out, args.previous_tables, pin(args.registration), pin(args.freeze),
@@ -84,8 +91,13 @@ def main():
             producer = campaign.pinned_producer(registration, args.producer_commit or code["commit"])
             result = audit.audit(registration, pin(args.freeze), code, producer, output=args.out)
         else:
-            from inference.native_support_cost import measure
-            result = measure(pin(args.registration), pin(args.freeze), code, args.producer_commit or code["commit"], output=args.out)
+            registration, frozen = pin(args.registration), pin(args.freeze)
+            from transfer import registered_development as dev
+            if json.loads(dev._read(registration))["version"] == 3:
+                result = audit.live_cost(registration, frozen, code, output=args.out)
+            else:
+                from inference.native_support_cost import measure
+                result = measure(registration, frozen, code, args.producer_commit or code["commit"], output=args.out)
     print(json.dumps(result), flush=True)
 
 
