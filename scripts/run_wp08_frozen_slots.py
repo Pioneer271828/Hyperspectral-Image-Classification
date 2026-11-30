@@ -17,10 +17,12 @@ from evaluation import wp06_frozen_donor as donor
 from evaluation.wp08_remote_slots import MODES, replay, require, timed_plan, verify_support
 from model.research_config import digest
 from research_runtime import code_snapshot, hash_file, require_frozen_code, tensor_hash
-from scripts.run_wp06_frozen_donor import old_deletion, old_scales, pavia, xuzhou
+from scripts.run_wp06_frozen_donor import Scene, old_deletion, old_scales, pavia, xuzhou
+from scripts import run_frozen_band_region as band_archive
 from transfer.development_block_probe import VIEWS
 from transfer.g3_training import state_hash
 from transfer.native_released_points import bind
+from transfer.native_released_preflight import open_bank
 from transfer.native_scale_observation import from_bank
 
 
@@ -85,7 +87,7 @@ def metrics(scene, seed, unit, arm, labels, base, values, reachable):
         oo[selected, labels-1] = -np.inf
         delta = relevant[selected, labels-1] - rr.max(1) - (old.numpy()[selected, labels-1] - oo.max(1))
         for scope, samples in (("released", selected), ("new_reach", selected[reachable])):
-            for cls in range(10):
+            for cls in range(logits.shape[1] + 1):
                 ix = samples if cls == 0 else samples[labels[samples] == cls]
                 first, second = before[ix], after[ix]
                 y = labels[ix]
@@ -110,6 +112,45 @@ def table(path, rows):
             writer.writerows(rows)
 
 
+def honghu(project, contract):
+    runs = project / "runs"
+    names = ("hh_scope", "hh_predictions", "hh_audit")
+    pins = {k: band_archive.pin(runs / band_archive.PINS[k][0], band_archive.PINS[k][1]) for k in names}
+    documents = {k: band_archive._read(v) for k, v in pins.items()}
+    scope, predictions, audit = (documents[k] for k in names)
+    require(audit["status"] == predictions["status"] == "passed" and
+            audit["scope_sha256"] == predictions["scope_sha256"] == pins["hh_scope"]["sha256"] and
+            audit["diagnostic_sha256"] == pins["hh_predictions"]["sha256"] and
+            all(not x["raw_gt_loaded"] and not x["query_accessed"] for x in (scope, predictions, audit)),
+            "HongHu selected endpoint violates the previously admitted scope")
+    context = band_archive._honghu_context(scope)
+    namespec = contract["supplemental_honghu"]["case"]
+    model, seed, state, step, historical, checkpoint = band_archive._new_honghu(runs, documents, namespec, context)
+    model.eval().requires_grad_(False)
+    model.backbone.adapter.cache_attention = False
+    model.backbone.adapter.clear_attention_cache()
+    bank, _, _ = open_bank(runs, "whu-honghu")
+    rows = tuple(r for r in bank.role_rows("devval") if r["samples"])
+    _, reg, source_plan, geometry, old_scene, allowed = context
+    case = next(r for r in scope["cases"] if r["case"]["id"] == namespec)
+    released = band_archive.honghu.prior.released_roles(reg, source_plan, geometry, allowed, case["case"])["val"]
+    _, _, population = band_archive.honghu.fixed_population(released, allowed, "val", old_scene["shape"][1], 5)
+    require(population == case["populations"]["val"], "HongHu historical label source differs")
+    expected_points = []
+    for tile, local in released:
+        top, _, left, _ = tile["box"]
+        for y, x in zip(*np.nonzero(local), strict=True):
+            expected_points.append(((top+int(y))*old_scene["shape"][1]+left+int(x), int(local[y, x])))
+    require(sorted(expected_points) == sorted(tuple(p) for row in rows for p in row["samples"]),
+            "HongHu released points differ from the historical window")
+    old = {h: np.asarray(v) for h, v in historical["full"].items()}
+    require(all(v.shape == (22, 22) and v.sum() == 110 for v in old.values()), "HongHu class axis changed")
+    source = Scene("whu-honghu", bank, rows,
+                   {seed: (model, dict(state=state, step=step, checkpoint=checkpoint))},
+                   dict(authority=pins["hh_scope"]["sha256"], bank=bank.pin["sha256"]))
+    return source, {("whu-honghu", seed): old}
+
+
 @torch.no_grad()
 def run(args):
     start = perf_counter()
@@ -129,19 +170,27 @@ def run(args):
     else:
         expected = None
     sources = previous["sources"]
-    selected = (pavia(args.project, sources["paviaU"], contract["models"]),
-                xuzhou(args.project, args.preflight, sources["xuzhou"], contract["models"]))
-    require([s.dataset for s in selected] == contract["scenes"], "Wrong released cohort")
-    _, original_pavia = old_deletion(args.prior_deletion, sources["paviaU"])
-    original_xuzhou = {(r["seed"], r["head"]): r["correct"]
-                       for r in old_scales(args.prior_scale, sources["xuzhou"]) if r["arm"] == "radius1"}
-    histories = {"paviaU": original_pavia, "xuzhou": original_xuzhou}
+    original_confusions = {}
+    if args.honghu:
+        supplement, original_confusions = honghu(args.project, contract)
+        selected = (supplement,)
+        sources["whu-honghu"] = {"graph_scale": contract["supplemental_honghu"]["scale"]}
+        histories = {}
+    else:
+        selected = (pavia(args.project, sources["paviaU"], contract["models"]),
+                    xuzhou(args.project, args.preflight, sources["xuzhou"], contract["models"]))
+        require([s.dataset for s in selected] == contract["scenes"], "Wrong released cohort")
+        _, original_pavia = old_deletion(args.prior_deletion, sources["paviaU"])
+        original_xuzhou = {(r["seed"], r["head"]): r["correct"]
+                           for r in old_scales(args.prior_scale, sources["xuzhou"]) if r["arm"] == "radius1"}
+        histories = {"paviaU": original_pavia, "xuzhou": original_xuzhou}
     records, graph_rows, metric_rows, changes = {}, [], [], []
     for spec in selected:
         scene = spec.dataset
         for seed, (model, identity) in spec.models.items():
             initial = state_hash(model)
             correctness = Counter()
+            confusion = defaultdict(lambda: np.zeros((spec.bank.release.classes, spec.bank.release.classes), dtype=int))
             for number, row in enumerate(spec.rows, 1):
                 actual, row = from_bank(spec.bank, "devval", row["id"], VIEWS["full"], 1, commit)
                 layer = donor.capture(model, actual, commit, sources[scene]["graph_scale"])
@@ -158,11 +207,13 @@ def run(args):
                     continue
                 require(expected["cases"].get(key) == records[key], "Selection differs from pre-scoring registration")
                 points = bind(actual, row, commit, "devval")
-                cells = np.asarray(points.cells, dtype=int)
+                cells = np.array(points.cells, dtype=int, copy=True)
                 labels = np.asarray([label for _, label in points.points], dtype=int)
                 base = layer.logits[:, cells]
                 correctness.update({h: int((b.argmax(-1).numpy()+1 == labels).sum())
                                     for h, b in zip(donor.HEADS, base, strict=True)})
+                for head, logits in zip(donor.HEADS, base, strict=True):
+                    np.add.at(confusion[head], (labels-1, logits.argmax(-1).numpy()), 1)
                 initial_reachable = (q[cells] > 0).astype(int) @ original_support.astype(int) > 0
                 for arm in MODES:
                     graph = replay(layer.a2, planned, arm)
@@ -189,7 +240,10 @@ def run(args):
                         independent_max_error=error, search_seconds=search_seconds if arm == "local" else 0,
                         native_replay_seconds=latency))
             require(state_hash(model) == initial, "Frozen model state changed")
-            if expected is not None:
+            if expected is not None and args.honghu:
+                require(all(np.array_equal(confusion[h], original_confusions[scene, seed][h]) for h in donor.HEADS),
+                        "HongHu full-band confusion did not reproduce the historical window")
+            if expected is not None and not args.honghu:
                 require(all(correctness[h] == histories[scene][seed, h] for h in donor.HEADS),
                         "Original historical development counts differ")
     require_frozen_code(code)
@@ -213,6 +267,7 @@ def main():
         p.add_argument(f"--{key}", type=Path, required=True)
     p.add_argument("--registration", type=Path)
     p.add_argument("--registration-sha")
+    p.add_argument("--honghu", action="store_true")
     p.add_argument("--expected-commit", required=True)
     torch.set_num_threads(1)
     run(p.parse_args())

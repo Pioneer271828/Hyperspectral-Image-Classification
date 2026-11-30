@@ -2,6 +2,11 @@
   "prior_role_contract": "docs/references/wp06-wp08-frozen-donor-protocol.json",
   "models": [64, 512, 2048],
   "scenes": ["paviaU", "xuzhou"],
+  "supplemental_honghu": {
+    "case": "s512-k5-shared_transfer-none",
+    "reference": "authenticated WP05/WP06 full-band val",
+    "scale": 100
+  },
   "role": "devval",
   "view": "full",
   "factor": 1,
