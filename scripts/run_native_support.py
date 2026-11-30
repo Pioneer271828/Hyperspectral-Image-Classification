@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -24,6 +25,7 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     registration = actions.add_parser("register")
     registration.add_argument("--root", required=True)
+    registration.add_argument("--live-device", help="Opt into matched live refresh on cpu or an explicit GPU UUID")
     for name in ("preflight", "stage", "freeze", "audit", "cost", "real-probe", "supplement"):
         action = actions.add_parser(name)
         if name in ("real-probe", "supplement"):
@@ -45,18 +47,22 @@ def main():
         if name == "stage":
             action.add_argument("--case", required=True)
             action.add_argument("--arm", required=True)
-            action.add_argument("--phase", choices=("full", "prefix", "resume", "completed"), required=True)
+            action.add_argument("--phase", choices=("full", "prefix", "refresh", "resume", "completed"), required=True)
             action.add_argument("--prior", nargs=2, metavar=("PATH", "SHA256"))
     args = parser.parse_args()
     if not training_container_kind() or not __debug__:
         parser.error("Authorized Linux container with assertions required")
     torch.set_num_threads(1)
+    if os.environ.get("CUDA_VISIBLE_DEVICES", "").startswith("GPU-"):
+        torch.use_deterministic_algorithms(True)
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
     code = code_snapshot()
     if code["commit"] != args.expected_commit:
         parser.error("Exact frozen experiment SHA required")
     require_frozen_code(code)
     if args.action == "register":
-        result = campaign.register(args.root, code)
+        result = campaign.register(args.root, code, live_device=args.live_device)
     elif args.action == "preflight":
         result = campaign.preflight(pin(args.registration), code)
     elif args.action == "real-probe":

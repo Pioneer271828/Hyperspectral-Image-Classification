@@ -14,6 +14,7 @@ from model.region_pixel_alignment import broadcast_regions, pool_regions
 from model.research_config import digest
 from research_runtime import tensor_hash
 from transfer.g3_training import _forward, state_hash
+from transfer.native_live_slots import NativeLiveSlots
 from transfer.regional_support_evolution import Schedule, development_context
 from transfer.regional_support_v2 import RegionalSupport
 
@@ -76,7 +77,12 @@ class NativeSupportBackbone(VCASAHGCNBackbone):
                 raise ValueError("Native graph grid differs from the registered block")
             features = _elapsed(timing, "live_projection", lambda: (
                 self.spectrum_score(pool_regions(Q, pixels)) + self.graph_score(regions)))
-            evolution = _elapsed(timing, "render", selector.render_live, A, features)
+            if isinstance(selector, NativeLiveSlots):
+                spectra = pool_regions(Q, frame["spectral"])[:, :32]
+                evolution, frame["refresh"] = _elapsed(timing, "render", selector.render, A, features,
+                    spectra, regions[:, :32], step=frame["training_step"])
+            else:
+                evolution = _elapsed(timing, "render", selector.render_live, A, features)
             if frame["detail"]:
                 frame.update(Q=Q.detach().coalesce(), A0=A.detach().coalesce(),
                              stage2=evolution.detach(), score=features.detach(),
@@ -90,6 +96,8 @@ class NativeSupportBackbone(VCASAHGCNBackbone):
             frame["trace"] = dict(q=tensor_hash(Q), a0=tensor_hash(A), support=tensor_hash(evolution),
                                   q_nnz=Q._nnz(), a0_nnz=A._nnz(), stage2_nnz=evolution._nnz(),
                                   snapshot=selector.snapshot())
+            if isinstance(selector, NativeLiveSlots):
+                frame["trace"]["refresh"] = frame["refresh"]
         return cnn, projected, {}
 
 
@@ -132,10 +140,11 @@ class NativeSupportModel(MultiDatasetVCASAHGCN):
 
     def forward(self, dataset_name, x, *args, **kwargs):
         frame = _active.get()
-        if (frame is None or frame["backbone"] is not self.backbone or x.device.type != "cpu"
+        if (frame is None or frame["backbone"] is not self.backbone
+                or (x.device.type != "cpu" and not isinstance(frame["selector"], NativeLiveSlots))
                 or x.dtype != torch.float32 or any(kwargs.get(key) is not None for key in ("Q", "A", "graph_state")) or args):
             raise ValueError("Native support requires registered CPU FP32 spatial input")
-        if frame["capture"]:
+        if frame["capture"] or isinstance(frame["selector"], NativeLiveSlots):
             spectral, _ = self.backbone._split_spectral_extra(x, kwargs.get("wavelengths"))
             frame["spectral"] = spectral.flatten(0, 1)
         return super().forward(dataset_name, x, **kwargs)
@@ -172,10 +181,13 @@ def _block_identity(scene, tile, observation_view):
                        coordinates=tensor_hash(observed.coordinates.copy()), ids=tensor_hash(observed.global_ids.copy())))
 
 
-def native_forward(model, scene, tile, *, selector=None, capture=False, detail=False, timing=None, observation_view=None):
+def native_forward(model, scene, tile, *, selector=None, capture=False, detail=False, timing=None,
+                   observation_view=None, training_step=None):
     """Call the same registered block materializer and original native classifier."""
     if not isinstance(model, NativeSupportModel) or (selector is None) != capture or _active.get() is not None:
         raise ValueError("Explicit source capture or bound selector required")
+    if training_step is not None and (not isinstance(selector, NativeLiveSlots) or not model.training):
+        raise ValueError("Only the bound live training forward can schedule support")
     if selector is not None and (selector.identity["scene"] != scene.dataset or
             selector.identity["bands"] != scene.bands.fingerprint or
             selector.context["block"] != str(tile["id"])):
@@ -184,7 +196,8 @@ def native_forward(model, scene, tile, *, selector=None, capture=False, detail=F
         raise ValueError("Selector observation identity differs")
     if timing is None:
         timing = {}
-    frame = dict(backbone=model.backbone, selector=selector, capture=capture, detail=detail, timing=timing)
+    frame = dict(backbone=model.backbone, selector=selector, capture=capture, detail=detail,
+                 timing=timing, training_step=training_step)
 
     def observe_graph(result):
         frame["grid"] = list(result.grid_shape)

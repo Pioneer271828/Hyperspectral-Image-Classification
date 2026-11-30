@@ -21,12 +21,14 @@ from transfer.xuzhou_multiscale_audit import HEADS, SCIENCE, _exact
 
 
 def _case_arms(case):
+    if "live_device" in case:
+        return list(case["contracts"])
     return [*case["contracts"], *(("fixed",) if case["work_package"] == "WP08" else ())]
 
 
 def _attempts(folder, pin, case, arm):
     receipts, packets = {}, {}
-    for name, (_, stop, previous) in campaign._stages(case["budget"]).items():
+    for name, (_, stop, previous) in campaign.stage_plan(case).items():
         status, receipt = campaign._read_stage(folder, pin, case, arm, name, receipts.get(previous))
         packet = campaign._load_pt(status["checkpoint"])
         if (packet["contract_hash"] != case["contracts"][arm] or status["contract"] != packet["contract_hash"]
@@ -37,8 +39,9 @@ def _attempts(folder, pin, case, arm):
     for name in ("resume", "completed"):
         if any(not _exact(full[key], packets[name][key]) for key in SCIENCE):
             raise ValueError("Cross-process optimizer, model, support history or RNG differ")
-    if not _exact(full["history"][:campaign.RECOVERY_PREFIX], packets["prefix"]["history"]):
-        raise ValueError("Independent prefix history differs")
+    for name in ("prefix", "refresh"):
+        if name in packets and not _exact(full["history"][:len(packets[name]["history"])], packets[name]["history"]):
+            raise ValueError("Independent prefix history differs")
     return receipts, full
 
 
@@ -61,13 +64,15 @@ def freeze(pin, code):
                     conditions=spec.get("multiscale", {}).get("synthetic_conditions"), state=packet[field],
                     training_config=spec["source_training_config"], state_hash=packet["history"][step - 1]["state_hash"],
                     donor=donor, attempts=receipts)
+                if "live_device" in case:
+                    payload.update(version=3, live=spec["live_regional_support"], budget=case["budget"])
                 CurriculumRun._write(payload, path)
                 published[name] = dev._pin(path)
             rows[f"{key}/{arm}"] = dict(attempts=receipts, endpoints=published, updates=2 * case["budget"])
             count += 2 * case["budget"]
     if count != reg["maximum_updates"]:
         raise ValueError("Frozen attempts do not exhaust the registered envelope")
-    return dev._json_new(root / "freeze.json", dict(version=2, registration=pin, rows=rows, updates=count,
+    return dev._json_new(root / "freeze.json", dict(version=reg["version"], registration=pin, rows=rows, updates=count,
                                                    query=0, real_updates=0))
 
 
@@ -169,7 +174,7 @@ def _history(packet, data, case, arm):
 
 def _endpoint(package, pin, case, data, training, *, original=None):
     _, scene, record, _, bank = data
-    model, value = load_endpoint(package, pin, case, data)
+    model, value = load_endpoint(package, pin, case, data, device=case.get("live_device", "cpu"))
     release = record["validation_support"]
     labels = dict(zip(release["indices"], release["labels"], strict=True))
     width = scene.plan["shape"][1]
@@ -204,15 +209,22 @@ def _endpoint(package, pin, case, data, training, *, original=None):
                 if any(not torch.equal(a, b) for a, b in zip(output[:3], replay[:3], strict=True)):
                     raise ValueError("Published three-head probabilities differ from the original runner")
             for i, pred in enumerate(output[:3]):
-                probs = pred.numpy()[position]
+                probs = pred.cpu().numpy()[position]
                 np.add.at(matrices[i], (targets, probs.argmax(1)), 1)
                 losses[i] += float(np.log(np.maximum(probs[np.arange(len(ids)), targets], 1e-8)).sum())
             if detail:
                 conv = model.backbone.HGNN_Branch.hgc2
-                expected = sparse_forward(detail["A0"].to_dense().numpy(), detail["score"].numpy(),
-                    detail["trace"]["snapshot"]["selected"], detail["stage1"].numpy(), conv.weight.numpy(),
-                    0. if conv.bias is None else conv.bias.numpy(), detail["Q"].to_dense().numpy())
-                actual = [detail["stage2"].values().numpy(), detail["region_output"].numpy(), detail["pixel_graph"].numpy()]
+                pairs = (detail["A0"].indices().T.cpu().tolist() if value["version"] == 3 else
+                         detail["trace"]["snapshot"]["selected"])
+                if value["version"] == 3 and (detail["trace"]["snapshot"]["step"] != 0
+                        or detail["trace"]["refresh"] is not None
+                        or not torch.equal(detail["A0"].indices(), detail["stage2"].indices())):
+                    raise ValueError("Registered validation refreshed or changed topology")
+                expected = sparse_forward(detail["A0"].to_dense().cpu().numpy(), detail["score"].cpu().numpy(),
+                    pairs, detail["stage1"].cpu().numpy(), conv.weight.cpu().numpy(),
+                    0. if conv.bias is None else conv.bias.cpu().numpy(), detail["Q"].to_dense().cpu().numpy())
+                actual = [detail["stage2"].values().cpu().numpy(), detail["region_output"].cpu().numpy(),
+                          detail["pixel_graph"].cpu().numpy()]
                 errors = [float(np.max(np.abs(a - b))) for a, b in zip(expected, actual, strict=True)]
                 if any(not np.allclose(a, b, atol=3e-6, rtol=1e-5) for a, b in zip(expected, actual, strict=True)):
                     raise ValueError("NumPy value/aggregation oracle differs")
@@ -260,14 +272,20 @@ def audit(pin, frozen, code, producer=None, *, output=None):
             if state_hash(original.model) != packet["history"][step - 1]["state_hash"]:
                 raise ValueError("Original runner endpoint tensors differ")
             endpoints[name] = _endpoint(package, pin, case, data, packet["history"][step - 1], original=original)
+        if reg["version"] == 3:
+            from transfer.native_live_audit import audit_history
+            history = audit_history(packet, original, arm)
+        else:
+            history = _history(packet, data, case, arm)
         results[identity] = dict(work_package=case["work_package"], endpoints=endpoints,
-            history=_history(packet, data, case, arm), recovery_exact_fields=list(SCIENCE), updates=row["updates"])
+            history=history, recovery_exact_fields=list(SCIENCE), updates=row["updates"],
+            **({"timing": json.loads(dev._read(row["attempts"]["full"]))["timing"]} if reg["version"] == 3 else {}))
         print(f"audited {identity}", flush=True)
     for identity, row in results.items():
         key, arm = identity.split("/")
         if row["work_package"] != "WP08":
             continue
-        control = results[f"{key}/off"]["endpoints"]
+        control = results[f"{key}/{'local' if reg['version'] == 3 else 'off'}"]["endpoints"]
         row["synthetic_recall_delta_vs_off"] = {
             endpoint: {head: dict(
                 delta_pp_by_class={str(a["class_id"]): 100 * (a["recall"] - b["recall"]) for a, b in zip(
@@ -276,7 +294,7 @@ def audit(pin, frozen, code, producer=None, *, output=None):
                     metrics["per_class"], control[endpoint]["metrics"][head]["per_class"], strict=True)))
                 for head, metrics in data["metrics"].items()} for endpoint, data in row["endpoints"].items()}
     target = root / "audit.json" if output is None else external_directory(output)
-    return dev._json_new(target, dict(version=2, registration=pin, freeze=frozen, results=results,
+    return dev._json_new(target, dict(version=reg["version"], registration=pin, freeze=frozen, results=results,
         producer=reg["code"], consumer=code["commit"], updates=value["updates"], audit_updates=0, query=0,
         synthetic_recall_floor=dict(delta_pp=-2., source="Issue411/PR412 per-class development recall floor used descriptively",
                                     scope="per_class_recall_only", candidate_admission=False), wall_seconds=perf_counter() - started))
