@@ -51,8 +51,10 @@ def stage(root, destination, proposal, release, code, scene, seed, arm, phase):
         prior = None
         if prior_phase is not None:
             receipt = json_pin(root,dev._pin(folder/f"{prior_phase}.json"))
+            prior_updates = spec["prefix"] if prior_phase == "prefix" else spec["steps"]-spec["prefix"]
             if (receipt["registration"] != registration or receipt["phase"] != prior_phase
-                    or Path(receipt["checkpoint"]["path"]) != folder/f"{prior_phase}.pt"):
+                    or Path(receipt["checkpoint"]["path"]) != folder/f"{prior_phase}.pt"
+                    or receipt["updates"] != prior_updates or receipt["query"] or receipt["raw_gt"]):
                 raise ValueError("WP08 checkpoint belongs to another interval")
             prior = packet(receipt["checkpoint"],root)
         dev._json_new(folder/f"{phase}.intent.json",dict(registration=registration,phase=phase))
@@ -123,7 +125,11 @@ def summarize(root, proposal, audit_pins, output):
         raise ValueError("Expected read-only WP08 paired proposal")
     values = [json_pin(root,pin) for pin in audit_pins]
     if (any(row["proposal"]!=proposal or row["scope"]!="released_development" or row["query"]
-            or row["raw_gt"] or row["audit_updates"] or set(row["arms"])!=set(ARMS) for row in values)
+            or row["raw_gt"] or row["audit_updates"] or set(row["arms"])!=set(ARMS)
+            or row["scene"] not in plan["scopes"] or row["seed"] not in SEEDS
+            or row["actual_updates"] != plan["scopes"][row["scene"]]["steps"]*len(ARMS)
+            or row["planned_updates"] != row["actual_updates"]
+            for row in values)
             or len(values)!=len({(row["scene"],row["seed"]) for row in values})):
         raise ValueError("Different or duplicate paired audits")
     output = external_directory(output)
@@ -147,6 +153,33 @@ def summarize(root, proposal, audit_pins, output):
                         guard=all(score["per_class_correct"][j-1]+1>=base["per_class_correct"][j-1]
                                   for j in focus for base in common)
                         writer.writerow((scene,row["seed"],arm,label,head,score["correct"],score["n"],guard))
+    with (output/"stage-cost.csv").open("x",encoding="utf-8",newline="") as stream:
+        writer=csv.writer(stream)
+        writer.writerow(("scene","seed","arm","phase","component","seconds"))
+        for row in values:
+            for arm,evidence in row["arms"].items():
+                for phase,timing in evidence["timing"].items():
+                    for component,value in sorted(timing.items()):
+                        writer.writerow((row["scene"],row["seed"],arm,phase,component,value))
+    with (output/"paired-effects.csv").open("x",encoding="utf-8",newline="") as stream:
+        writer=csv.writer(stream)
+        writer.writerow(("scene","seed","comparison","endpoint","head","correct_delta","n",
+                         "minimum_focus_correct_delta"))
+        for row in values:
+            scene = row["scene"]
+            focus = plan["scopes"][scene]["focus_classes"]
+            for comparison in plan["comparisons"]:
+                candidate,control = comparison.split("/")
+                for endpoint in ("last","selected"):
+                    for head in HEADS:
+                        left,right = (row["arms"][a]["endpoints"][endpoint]["heads"][head]
+                                      for a in (candidate,control))
+                        if left["n"] != right["n"] or left["n"] != plan["scopes"][scene]["roles"]["devval"]["points"]:
+                            raise ValueError("WP08 counterfactual result changed its paired denominator")
+                        focus_delta = min(left["per_class_correct"][i-1]-right["per_class_correct"][i-1]
+                                          for i in focus)
+                        writer.writerow((scene,row["seed"],comparison,endpoint,head,left["correct"]-right["correct"],
+                                         left["n"],focus_delta))
     return dev._json_new(output/"receipt.json",dict(schema=PLAN,planned_updates=plan["planned_updates"],
         actual_updates=sum(v["actual_updates"] for v in values),paired_audits=len(values),
         complete_three_seed_scene={s:{v["seed"] for v in values if v["scene"]==s}==set(SEEDS) for s in plan["scopes"]},
