@@ -22,7 +22,7 @@ def _frontier_row(width):
 def _update(row, correct, bad_count, deficit):
     passed = bad_count == 0
     row["assignments"] += correct.size
-    row["protected_assignments"] += np.count_nonzero(passed).item()
+    row["protected_assignments"] += int(np.count_nonzero(passed))
     row["max_correct"] = max(row["max_correct"] or 0, int(correct.max()))
     if passed.any():
         bound = int(correct[passed].max())
