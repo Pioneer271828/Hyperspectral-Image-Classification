@@ -120,6 +120,7 @@ def audit(root, destination, proposal, release, code, scene, seed):
 
 
 def summarize(root, proposal, audit_pins, output):
+    root = external_directory(root)
     plan = json_pin(root,proposal)
     if plan["schema"] != PLAN or plan["query"] or plan["actual_updates"]:
         raise ValueError("Expected read-only WP08 paired proposal")
