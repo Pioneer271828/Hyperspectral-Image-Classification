@@ -119,7 +119,7 @@ class SparseAudit(TorchFunctionMode):
         return func(*args, **(kwargs or {}))
 
 
-def render(model, scene, graph_inputs, graph, q, cnn, roles, ordered):
+def render(model, scene, graph_inputs, graph, q, cnn, roles, ordered, *, logits=False):
     audit = SparseAudit(ordered)
     started = perf_counter()
     with audit:
@@ -142,17 +142,17 @@ def render(model, scene, graph_inputs, graph, q, cnn, roles, ordered):
         graph_view = graph_features[regions[ids]]
         fused = model.backbone.fuse_features(cnn[role], graph_view)
         inputs[role] = (fused, graph_view, cnn[role])
-    outputs = model.predict_features(scene, *inputs["val"])
+    outputs = model.predict_features(scene, *inputs["val"], return_logits=logits)
     return inputs, outputs, graph_features, messages, stage_seconds, residual
 
 
-def complete_case(root, key, identity):
+def complete_case(root, key, identity, artifact="selected-roles.pt"):
     case = root / key
     if not case.exists():
         return False
     receipt = read(case / "receipt.json")
     require(receipt["identity"] == identity and
-            file_hash(case / "selected-roles.pt") == receipt["feature_sha256"], "Completed capture does not verify")
+            file_hash(case / artifact) == receipt["feature_sha256"], "Completed capture does not verify")
     return True
 
 
@@ -171,7 +171,7 @@ def historical_probability_diagnostic(current, historical, labels):
 
 
 @torch.no_grad()
-def replay(args):
+def replay(args, *, consumer=None, extra_sources=()):
     contract = read(args.protocol)
     producer = subprocess.check_output(("git", "rev-parse", "HEAD"), text=True).strip()
     require(producer == contract["source_commit"] and not subprocess.check_output(("git", "status", "--porcelain")),
@@ -184,7 +184,8 @@ def replay(args):
     metadata = {r["role"]: r for r in capture["rows"]}
     code = Path(__file__).read_bytes()
     selector = Path(plan_masks.__code__.co_filename).read_bytes()
-    run_sha = sha256(args.protocol.read_bytes() + code + selector).hexdigest()
+    additional = b"".join(Path(path).read_bytes() for path in extra_sources)
+    run_sha = sha256(args.protocol.read_bytes() + code + selector + additional).hexdigest()
     require(not args.out.resolve().is_relative_to(args.source.resolve()) and
             not args.out.resolve().is_relative_to(args.prior.resolve()), "Use scratch outside the source archives")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -210,7 +211,8 @@ def replay(args):
         require(all(capture["pins"].get(f) == h for f, h in files.items()), "Archive or approved role differs")
         check_files(files)
         identity = dict(run_sha256=run_sha, role=key, frozen=metadata[key]["frozen"])
-        if complete_case(args.out, key, identity):
+        artifact = "coverage.json" if consumer is not None else "selected-roles.pt"
+        if complete_case(args.out, key, identity, artifact):
             print(key, "verified completed", flush=True)
             continue
         observation = torch.load(graph_spec["observation"], map_location="cpu", weights_only=True)
@@ -237,6 +239,23 @@ def replay(args):
         ref = torch.load(case / "selected-probabilities.pt", map_location="cpu", weights_only=True)[scene]["val"]
         historical = historical_probability_diagnostic(current, tuple(ref[name] for name in HEADS), labels["val"])
         centers = distinct_role_centers(q, role_spec["shape"])
+        if consumer is not None:
+            value = consumer(contract, model, scene, q, graph_input, graph, cnn, roles, labels["val"],
+                             current, centers, ordered)
+            require(state_id(model) == identity["frozen"] and all(p.grad is None for p in model.parameters()),
+                    "Frozen backbone or buffers changed")
+            with tempfile.TemporaryDirectory(dir=args.out, prefix=".staging-") as temp:
+                staged = Path(temp) / key
+                staged.mkdir()
+                result_file = staged / artifact
+                result_file.write_text(json.dumps(value, allow_nan=False) + "\n", encoding="utf-8")
+                receipt = dict(identity=identity, scene=scene, support_split=split, model_seed=seed,
+                               feature_sha256=file_hash(result_file), historical_gpu_comparison=historical,
+                               seconds=perf_counter() - started, graph_sha256=tensor_hash(graph))
+                (staged / "receipt.json").write_text(json.dumps(receipt) + "\n", encoding="utf-8")
+                staged.rename(args.out / key)
+            print(key, value["eligibility"], f"{receipt['seconds']:.2f}s", flush=True)
+            continue
         mask_started = perf_counter()
         masks, eligibility = plan_masks(graph, centers, contract)
         require(masks == plan_masks(graph, centers, contract)[0], "Mask replay was nondeterministic")

@@ -25,7 +25,7 @@ def sparse_graph(adjacency):
     return graph
 
 
-def plan_masks(graph, centers, contract):
+def discover_motifs(graph, centers, contract, order=None):
     """Only enumerate weight-discriminated K2,2 motifs with equal binned distances."""
     graph = sparse_graph(graph)
     n = graph.shape[0]
@@ -44,18 +44,22 @@ def plan_masks(graph, centers, contract):
             incoming[row].append(col)
             outgoing[col].add(row)
     limit = min(int((len(weights) - n) * contract["delete_fraction_cap"]) // 2, contract["motif_cap"])
+    order = list(range(n)) if order is None else list(order)
+    require(sorted(order) == list(range(n)), "Search order must visit every node once")
+    rank = {node: i for i, node in enumerate(order)}
     used = set()
     motifs = []
     equal_mass = 0
-    for first, senders_for_first in enumerate(incoming):
+    for first in order:
         if len(motifs) == limit:
             break
         if first in used:
             continue
-        for left, right in combinations((col for col in senders_for_first if col not in used), 2):
-            receivers_for_both = sorted((outgoing[left] & outgoing[right]) - used)
+        available = [col for col in incoming[first] if col not in used]
+        for left, right in combinations(sorted(available, key=rank.get), 2):
+            receivers_for_both = sorted((outgoing[left] & outgoing[right]) - used, key=rank.get)
             for second in receivers_for_both:
-                if second <= first:
+                if rank[second] <= rank[first]:
                     continue
                 diagonal = [(first, left), (second, right)]
                 alternate = [(first, right), (second, left)]
@@ -70,6 +74,13 @@ def plan_masks(graph, centers, contract):
                 break
             if first in used:
                 break
+    return motifs, {"distinct_weight_motifs": len(motifs), "equal_mass_rejections": equal_mass,
+                   "motif_cap": limit, "incoming_off_diagonal_edges": len(weights) - n}
+
+
+def plan_masks(graph, centers, contract):
+    n = graph.shape[0]
+    motifs, stats = discover_motifs(graph, centers, contract)
     masks = {"original": []}
     if len(motifs) >= contract["minimum_motifs"]:
         # Uniform on binary motif choices excluding the two homogeneous masks.
@@ -81,9 +92,7 @@ def plan_masks(graph, centers, contract):
                              ("matched_random", mix)):
             masks[arm] = sorted(row * n + col for motif, choice in zip(motifs, choices, strict=True)
                                 for row, col in motif[choice])
-    return masks, {"distinct_weight_motifs": len(motifs), "equal_mass_rejections": equal_mass,
-                   "motif_cap": limit, "incoming_off_diagonal_edges": len(weights) - n,
-                   "status": "matched" if len(masks) == len(ARMS) else "insufficient_disjoint_weighted_motifs"}
+    return masks, dict(stats, status="matched" if len(masks) == len(ARMS) else "insufficient_disjoint_weighted_motifs")
 
 
 def cut_edges(graph, removed):

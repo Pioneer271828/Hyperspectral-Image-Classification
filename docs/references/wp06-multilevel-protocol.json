@@ -1,0 +1,29 @@
+{
+  "source_commit": "8731f04fb7a8cf3a3c62c7e0a902b6cb532a8fb4",
+  "source_plan_sha256": "33899f96e01364e62cc039c122d361997e3cac4d778861a2daa323356f3ee037",
+  "source_capture_sha256": "5f397f817489bfbae2d0811ecf0ac87ef52fd2d7b09443546d3058213fa751ee",
+  "model_step": 121,
+  "support_splits": [512, 2048],
+  "model_seeds": [64, 512, 2048],
+  "stage": 2,
+  "distance_bins_pixels": [8, 16, 32, 64, 128, 256],
+  "delete_fraction_cap": 0.1,
+  "node_coverage": [0.02, 0.08, 0.24],
+  "traversal_seed": 67241,
+  "strata_axis": 4,
+  "random_seeds": [67242, 67243, 67244],
+  "normalizations": ["retained", "fixed_row_mass"],
+  "synthetic": {
+    "steps": 64,
+    "split": 23,
+    "learning_rate": 0.002,
+    "train_stream": 99231,
+    "heldout_stream": 99253,
+    "heldout_pairs": 12,
+    "distance_bins_pixels": [32],
+    "motifs": 4,
+    "random_seeds": [67242],
+    "normalization": "fixed_row_mass"
+  },
+  "query": false
+}
