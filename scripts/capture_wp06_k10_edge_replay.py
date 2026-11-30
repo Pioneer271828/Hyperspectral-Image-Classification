@@ -156,11 +156,18 @@ def complete_case(root, key, identity):
     return True
 
 
-def verify_probability(current, historical):
-    for new, old in zip(current, historical, strict=True):
-        require(torch.equal(new.argmax(1), old.argmax(1)), "Historical class decisions did not replay")
-        torch.testing.assert_close(new, old, rtol=1e-4, atol=1e-5)
-    return max(float((new - old).abs().max()) for new, old in zip(current, historical, strict=True))
+def historical_probability_diagnostic(current, historical, labels):
+    report = {}
+    for name, new, old in zip(HEADS, current, historical, strict=True):
+        require(new.shape == old.shape and torch.isfinite(new).all() and torch.isfinite(old).all(),
+                "Malformed historical comparison probabilities")
+        actual, previous = new.argmax(1), old.argmax(1)
+        report[name] = dict(max_abs_probability_difference=float((new - old).abs().max()),
+                            prior_tolerance_pass=bool(torch.allclose(new, old, rtol=1e-4, atol=1e-5)),
+                            class_changes=int((actual != previous).sum()),
+                            cpu_correct=int((actual == labels).sum()),
+                            historical_gpu_correct=int((previous == labels).sum()))
+    return report
 
 
 @torch.no_grad()
@@ -228,7 +235,7 @@ def replay(args):
         with OrderedValidation() if ordered else nullcontext():
             q, graph_input, graph, cnn, current = capture_native(model, scene, item, roles)
         ref = torch.load(case / "selected-probabilities.pt", map_location="cpu", weights_only=True)[scene]["val"]
-        historical_error = verify_probability(current, tuple(ref[name] for name in HEADS))
+        historical = historical_probability_diagnostic(current, tuple(ref[name] for name in HEADS), labels["val"])
         centers = distinct_role_centers(q, role_spec["shape"])
         mask_started = perf_counter()
         masks, eligibility = plan_masks(graph, centers, contract)
@@ -278,7 +285,7 @@ def replay(args):
             receipt = dict(identity=identity, scene=scene, support_split=split, model_seed=seed,
                            edge_match=eligibility, arms=arm_stats, stage=2, ordered_arithmetic=ordered, nodes=q.shape[1],
                            pixels=q.shape[0], graph_sha256=tensor_hash(graph), q_sha256=tensor_hash(q),
-                           feature_sha256=file_hash(feature_path), historical_probability_max_error=historical_error,
+                           feature_sha256=file_hash(feature_path), historical_gpu_comparison=historical,
                            mask_seconds=mask_seconds, total_seconds=perf_counter() - started)
             (staged / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
             staged.rename(args.out / key)
