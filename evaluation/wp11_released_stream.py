@@ -14,14 +14,13 @@ from inference.wp11_call_budget import (
     publish_models, published_axes, require,
 )
 from inference.wp11_frozen_deployment import deployment_arithmetic, open_runtime, read_inputs, sha
-from inference.wp11_online import open_stream
+from inference.wp11_online import SPECTRAL_SUPPORT_DIRECT, open_stream
 from model.research_config import digest
 from research_runtime import ROOT, require_frozen_code, tensor_hash
 from transfer.container_runtime import training_container_kind
 
 SCOPE = "paper_c_s2036_original_development_image_only"
 AXES = "164dbcc35c4b83be4fbfa4d7a2f91f4fb291d0d3e231f1524110da028aefe005"
-MODES = ("fixed_light", "fixed_full", "hash_direct")
 MATCHED_MODELS = ROOT / "docs/references/wp11-matched-real-cost.json"
 ORIGINAL_AXES_RELEASE = "7bf59dd5b32228d3c5192458ef74cfc1440a0a08c9b8007d826fae5cb14ce68d"
 
@@ -141,6 +140,11 @@ def main(args, code, out):
         emit(dict(event="published", scope=publication(args.paper_case)["scope"], release_sha256=pin))
         return
 
+    if args.policy == SPECTRAL_SUPPORT_DIRECT:
+        roster = comparison_roster()
+        require(args.paper_case.name in roster["cases"] and args.heavy_budget == roster["routing"]["heavy_budget"],
+                "The spectral support policy serves the pinned release roster and ten-call budget")
+
     graph_checks = getattr(args, "fp32_graph_checks", "reference")
     if graph_checks == "grouped" and (gpu is None or args.policy == "fixed_light"):
         raise ValueError("Grouped checks require a CUDA policy with a full route")
@@ -176,8 +180,9 @@ def serve(args, code, out, device, execution, graph_checks):
             request = source.request(row["request_id"])
             materialized_ms = elapsed(arrival)
             before = len(full_loads)
+            nominal = source.axes[request.parent][1] if args.policy == SPECTRAL_SUPPORT_DIRECT else None
             result = stream.consume(row["seq"], request, retry_pending=args.retry_interrupted,
-                                    measure_cost=measure_cost)
+                                    measure_cost=measure_cost, nominal_waves=nominal)
             if measure_cost:
                 result["heavy_artifact_reads_ms"] = full_loads[before:]
             emit(dict(event="response", **result, input_sha256=request.identity,

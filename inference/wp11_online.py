@@ -1,4 +1,4 @@
-"""Durable one-request WP11 execution with a soft heavy-call limit."""
+"""Durable one-request WP11 execution with fixed or budgeted routes."""
 
 from collections import Counter
 from contextlib import contextmanager
@@ -18,6 +18,9 @@ from research_runtime import tensor_hash
 
 _RESULT = re.compile(r"(\d{12})\.result\.pt")
 _ATTEMPT = re.compile(r"(\d{12})\.(\d{6})\.intent\.json")
+SPECTRAL_SUPPORT_DIRECT = "spectral_support_direct"
+HARD_DIRECT = ("hash_direct", SPECTRAL_SUPPORT_DIRECT)
+RELEASED_DECISIONS = ("fixed_light", "fixed_full", *HARD_DIRECT)
 _REQUIRED = {
     "metadata_or_coverage": "metadata_or_coverage",
     "confidence_or_control": "below_frozen_margin",
@@ -31,6 +34,28 @@ def _json_bytes(value):
 
 def _read_json(path):
     return json.loads(path.read_bytes())
+
+
+def spectral_support(request, nominal_waves):
+    """Use the current retained and nominal wavelength axes on the host."""
+    waves = request.waves
+    if not request.known or waves is None or waves.numel() == 0:
+        return dict(nominal_intervals=None, retained_intervals=None,
+                    prefer_full=True, reason="unknown_support")
+    if (nominal_waves is None or waves.device.type != "cpu" or nominal_waves.device.type != "cpu"
+            or waves.ndim != 1 or nominal_waves.ndim != 1 or nominal_waves.numel() < waves.numel()):
+        raise ValueError("Use the admitted nominal wavelength axis for this arrival")
+    edges = waves[[0, -1]]
+    left, right = torch.searchsorted(nominal_waves, edges).tolist()
+    if (not 0 <= left <= right < nominal_waves.numel()
+            or not torch.equal(nominal_waves[[left, right]], edges)
+            or waves.numel() - 1 > right - left):
+        raise ValueError("Retained wavelength endpoints do not belong to the nominal axis")
+    nominal = right - left
+    retained = waves.numel() - 1
+    # Use the full path if at least half the nominal in-span intervals were lost.
+    return dict(nominal_intervals=nominal, retained_intervals=retained,
+                prefer_full=2 * retained <= nominal, reason="in_span_support")
 
 
 def _publish(path, write):
@@ -52,7 +77,7 @@ def open_stream(root, runtime, *, commit, fixture, threshold, min_coverage, heav
                 decision="adaptive", seed=None, release=None, execution=None):
     if type(min_coverage) not in (int, float) or not 0 <= min_coverage <= 1:
         raise ValueError("Invalid frozen coverage boundary")
-    if decision in ("adaptive", "hash_direct"):
+    if decision == "adaptive" or decision in HARD_DIRECT:
         if type(heavy_budget) is not int or heavy_budget < 0:
             raise ValueError("Use a nonnegative integer heavy-call budget")
     elif decision not in ("fixed_light", "fixed_full") or heavy_budget is not None:
@@ -64,8 +89,11 @@ def open_stream(root, runtime, *, commit, fixture, threshold, min_coverage, heav
             decision == "hash_direct" and (type(seed) is not int or not 0 <= seed < 2**32)) or (
             decision != "hash_direct" and seed is not None):
         raise ValueError("Released routing takes a pinned release and a seed only for hash-direct")
-    budget_kind = {"adaptive": "soft_limit_required_full_is_charged",
-                   "hash_direct": "hard_limit_including_uncertain_full_attempts"}.get(decision, "unlimited_fixed")
+    budget_kind = "unlimited_fixed"
+    if decision == "adaptive":
+        budget_kind = "soft_limit_required_full_is_charged"
+    elif decision in HARD_DIRECT:
+        budget_kind = "hard_limit_including_uncertain_full_attempts"
     if runtime.graph_policy != "rebuild":
         raise ValueError("Journaled streaming requires reconstructed graphs on each full call")
     root = Path(root)
@@ -151,7 +179,7 @@ class Stream:
         if row["overage"]:
             self.overage_causes[row["route_reason"]] += row["overage"]
 
-    def consume(self, seq, request, *, fault=None, retry_pending=False, measure_cost=False):
+    def consume(self, seq, request, *, fault=None, retry_pending=False, measure_cost=False, nominal_waves=None):
         if type(seq) is not int or not 0 <= seq < 10**12 or fault not in (None, "light", "full"):
             raise ValueError("Invalid stream sequence or fixture fault")
         started = perf_counter_ns()
@@ -173,21 +201,28 @@ class Stream:
         before, cap = self.counts["full_calls"], self.policy["heavy_budget"]
         uncertain_here = sum(row["allow_full"] for row in intents)
         choice = self.policy["decision"]
-        allow_full = choice != "hash_direct" or before + self.uncertain_full_upper + uncertain_here < cap
+        allow_full = choice not in HARD_DIRECT or before + self.uncertain_full_upper + uncertain_here < cap
+        quality = None
+        timing = {}
+        if choice == SPECTRAL_SUPPORT_DIRECT:
+            selector_started = perf_counter_ns()
+            quality = spectral_support(request, nominal_waves)
+            if measure_cost:
+                timing["selector_ms"] = (perf_counter_ns() - selector_started) / 1e6
         intent = dict(seq=seq, attempt=attempt, request=key, contract=self.contract_hash, allow_full=allow_full)
         _publish(self.root / f"{seq:012}.{attempt:06}.intent.json", lambda file: file.write(_json_bytes(intent)))
         intents.append(intent)
-        timing = {}
         try:
             execute_started = perf_counter_ns() if measure_cost else None
-            result = self._execute(request, choice, allow_full, fault)
+            result = self._execute(request, choice, allow_full, fault,
+                                   prefer_full=quality["prefer_full"] if quality is not None else False)
             if measure_cost:
-                timing = dict(operation_cost={
+                timing["operation_cost"] = {
                     "placement_and_runtime_ms": (perf_counter_ns() - execute_started) / 1e6,
                     "synchronized_model_and_graph_ms": result["elapsed_ms"],
                     "cuda_event_ms": result["gpu_event_ms"],
                     "graph_ms": result["graph_ms"],
-                })
+                }
             route = result["routes"][0]
             route_kind, route_reason = route["route"], route["reason"]
             counts = result["counts"]
@@ -209,13 +244,15 @@ class Stream:
                    full_allowed_before_attempt=allow_full,
                    heavy_calls_before=before, heavy_calls_after=before + counts["full_calls"],
                    overage=overage, heads=[tensor_hash(head) for head in heads])
+        if quality is not None:
+            row["input_support"] = quality
         pin = digest(row)
         _publish(self.root / f"{seq:012}.result.pt",
                  lambda file: torch.save(dict(record=row, record_hash=pin, predictions=heads), file))
         self._accept(row, pin)
         return {**row, "replayed": False, "response_ms": (perf_counter_ns() - started) / 1e6, **timing}
 
-    def _execute(self, request, decision, allow_full, fault):
+    def _execute(self, request, decision, allow_full, fault, *, prefer_full):
         if "execution" in self.policy and request.x.device.type == "cpu":
             from inference.wp11_frozen_deployment import place_requests
 
@@ -226,10 +263,9 @@ class Stream:
             return self.runtime.run([request], "adaptive", threshold=self.policy["threshold"], **options)
         if decision == "fixed_full":
             return self.runtime.run([request], "full", **options)
-        # A stable half-space draw conditioned only on the seed and admitted ID.
-        # Budget exhaustion converts discretionary heavy routes to light, while
-        # required full fallbacks may return an explicit unavailable outcome.
-        heavy = decision == "hash_direct" and allow_full and hash_prefers_full(self.policy["seed"], request.key)
+        if decision == "hash_direct":
+            prefer_full = hash_prefers_full(self.policy["seed"], request.key)
+        heavy = allow_full and prefer_full
         return self.runtime.run([request], "direct", direct_light=[] if heavy else [request.key], **options)
 
     def summary(self):

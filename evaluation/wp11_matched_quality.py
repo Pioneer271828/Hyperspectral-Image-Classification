@@ -1,6 +1,7 @@
 """Score the frozen WP11 routes on their original, released devval centers."""
 
 import json
+from itertools import combinations
 
 import torch
 
@@ -67,7 +68,21 @@ def metrics(truth, prediction):
                 per_class_recall=[r["recall"] for r in row["per_class"]], confusion=matrix)
 
 
-def score(case, setup, lanes, *, masks=None):
+def paired_classes(truth, baseline, candidate, left, right):
+    a, b = baseline == truth, candidate == truth
+    differences = []
+    for cls in CLASS_IDS:
+        member = truth == cls
+        gained = int((member & b & ~a).sum())
+        lost = int((member & a & ~b).sum())
+        require(gained - lost == right["per_class_correct"][cls-1] - left["per_class_correct"][cls-1],
+                "Paired counts differ from confusion totals")
+        differences.append(dict(class_id=cls, support=int(member.sum()), gained_correct=gained, lost_correct=lost,
+                                full_correct=int((member & a).sum()), routed_correct=int((member & b).sum())))
+    return differences
+
+
+def score(case, setup, lanes, *, masks=None, include_support=False):
     """Compare fused forecasts per view and preserve the exact frozen route endpoint."""
     masks = original_devval(setup) if masks is None else masks
     binding = publication(case)
@@ -77,16 +92,20 @@ def score(case, setup, lanes, *, masks=None):
     }
     require(all(row["classification_scope"] == "existing devval only" and row["input_hash"] == setup["input_hash"]
                 for row in originals.values()), "Archived metrics have a foreign role or population")
-    views = {band: {"truth": [], "full": [], "light": [], "direct": []} for band in VIEWS}
+    routed = ("direct", "support") if include_support else ("direct",)
+    names = ("full", "light", *routed)
+    require(set(lanes) == set(names), "Unexpected endpoint lanes")
+    views = {band: {name: [] for name in ("truth", *names)} for band in VIEWS}
     for seq, request in enumerate(setup["requests"]):
         tensors = {name: probabilities(directory, seq, rows[seq]) for name, (directory, rows) in lanes.items()}
         events = {name: rows[seq] for name, (_, rows) in lanes.items()}
         require(len({row["input_sha256"] for row in events.values()}) == 1,
                 "Deployment lanes used a different input")
-        endpoint = events["direct"]["route"]
-        require(endpoint in ("full", "light") and len(tensors[endpoint]) == len(tensors["direct"])
-                and all(torch.equal(a, b) for a, b in zip(tensors[endpoint], tensors["direct"], strict=True)),
-                "Direct execution changed the selected frozen endpoint")
+        for name in routed:
+            endpoint = events[name]["route"]
+            require(endpoint in ("full", "light") and len(tensors[endpoint]) == len(tensors[name])
+                    and all(torch.equal(a, b) for a, b in zip(tensors[endpoint], tensors[name], strict=True)),
+                    "Direct execution changed the selected frozen endpoint")
         index, truth, pixels = masks[str(request["parent"])]
         view = views[request["band"]]
         view["truth"].append(truth)
@@ -95,21 +114,18 @@ def score(case, setup, lanes, *, masks=None):
             view[arm].append(predicted[0][index].argmax(dim=1) + 1)
     scores = {}
     for band, values in views.items():
-        truth, full, light, direct = (torch.cat(values[k]) for k in ("truth", "full", "light", "direct"))
-        measured = {name: metrics(truth, guess) for name, guess in (("full", full), ("light", light), ("direct", direct))}
-        differences = []
-        a, b = full == truth, direct == truth
-        for cls in CLASS_IDS:
-            member = truth == cls
-            gained = int((member & b & ~a).sum())
-            lost = int((member & a & ~b).sum())
-            require(gained - lost == measured["direct"]["per_class_correct"][cls-1] -
-                    measured["full"]["per_class_correct"][cls-1], "Paired counts differ from confusion totals")
-            differences.append(dict(class_id=cls, support=int(member.sum()), gained_correct=gained, lost_correct=lost,
-                                    full_correct=int((member & a).sum()), routed_correct=int((member & b).sum())))
+        truth = torch.cat(values["truth"])
+        guesses = {name: torch.cat(values[name]) for name in names}
+        measured = {name: metrics(truth, guess) for name, guess in guesses.items()}
+        differences = paired_classes(truth, guesses["full"], guesses["direct"], measured["full"], measured["direct"])
         scores[band] = dict(measured, paired_classes=differences,
                             full_legacy_confusion_equal=measured["full"]["confusion"] == originals["full"]["metrics"][band]["confusion"],
                             light_legacy_confusion_equal=measured["light"]["confusion"] == originals["light"]["metrics"][band]["confusion"])
+        if include_support:
+            scores[band]["additional_pairs"] = {
+                f"{left}_to_{right}": paired_classes(truth, guesses[left], guesses[right], measured[left], measured[right])
+                for left, right in combinations(names, 2) if (left, right) != ("full", "direct")
+            }
     return dict(scope="original_existing_devval_only", scored_unique_points=45, band_views=len(VIEWS),
                 deployment_protection="requires_independent_confirmation",
                 lowest_observed_class_support=5, output_head="fused_only_on_light_route", views=scores,

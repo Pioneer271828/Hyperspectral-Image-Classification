@@ -10,6 +10,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from evaluation import wp11_wp03_static as wp03
 from inference.wp11_execution import MODES, build, execute
+from inference.wp11_online import RELEASED_DECISIONS
 from research_runtime import code_snapshot, external_directory, require_frozen_code, write_json
 from transfer.container_runtime import training_container_kind
 from transfer.registered_wp11_learning import read
@@ -78,7 +79,7 @@ def frozen_commands(commands):
     geometry.add_argument("--reuse-released-axes", nargs=2, metavar=("PATH", "SHA256"))
     serve.add_argument("--release", type=Path, required=True)
     serve.add_argument("--release-sha256", required=True)
-    serve.add_argument("--policy", choices=("fixed_light", "fixed_full", "hash_direct"), required=True)
+    serve.add_argument("--policy", choices=RELEASED_DECISIONS, required=True)
     serve.add_argument("--seed", type=int)
     serve.add_argument("--heavy-budget", type=int)
     serve.add_argument("--retry-interrupted", action="store_true")
