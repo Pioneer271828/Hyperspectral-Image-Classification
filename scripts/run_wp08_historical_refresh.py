@@ -34,7 +34,7 @@ def stages_pavia(project, scene, steps, source):
         roster = json.loads(unpack_member(capsule, "index.json", source["archive_index"]))
         for seed, (template, selected) in scene.models.items():
             models = []
-            for step in steps:
+            for step in steps[str(seed)]:
                 location = f"execution/paviaU-s{seed}-native/stages/{step:06d}/state.pt"
                 pin = roster["files"][location]["sha256"]
                 state = torch.load(io.BytesIO(unpack_member(capsule, f"objects/{pin}", pin)),
