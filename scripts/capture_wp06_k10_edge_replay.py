@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from contextlib import nullcontext
 from hashlib import sha256
 from itertools import product
 import json
@@ -13,16 +14,21 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
+from torch.overrides import TorchFunctionMode
 
-from g4_full_supervision_development import LAUNCH_SHA, check_files
-from g4_matched_target_study import METHODS, select_case
-from g4_support_sensitivity_development import SupportPrefix, load_overlay
+from g4_full_supervision_development import check_files
+from g4_matched_target_study import METHODS
+from g4_support_sensitivity_development import load_overlay
 from joint_baseline import _item_fingerprint
 from k10_matched_edges import ARMS, cut_edges, plan_masks, require, sparse_graph
 from loadData.dataset_registry import file_hash
+from m4_full_target_runtime import TARGET_ARITHMETIC
+from m4_ordered_source import OrderedValidation, ordered_mm
+from model.checkpoint_io import load_model_checkpoint
 from research_runtime import tensor_hash
+from target_bn_calibration import CONTEXT, GRAPH_POLICY, verify_target_binding
 from target_initialization import state_id
-from target_training import features, selected_outputs
+from target_training import features, observation as bound_observation, selected_outputs
 
 
 SCENES = ("paviaU", "xuzhou", "whu-honghu")
@@ -99,19 +105,28 @@ def capture_native(model, scene, item, roles):
     return q, graph_input, sparse_graph(a2), c, outputs
 
 
-def render(model, scene, graph_inputs, graph, q, cnn, roles):
-    original_mm = torch.sparse.mm
-    calls = []
-    def observe(adjacency, dense, *args, **kwargs):
-        output = original_mm(adjacency, dense, *args, **kwargs)
-        calls.append((adjacency, dense, output))
-        return output
+class SparseAudit(TorchFunctionMode):
+    def __init__(self, ordered):
+        self.ordered = ordered
+        self.calls = []
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        if func is torch.sparse.mm:
+            require(not kwargs and len(args) == 2, "The native graph operator call changed")
+            output = ordered_mm(*args) if self.ordered else func(*args)
+            self.calls.append((*args, output))
+            return output
+        return func(*args, **(kwargs or {}))
+
+
+def render(model, scene, graph_inputs, graph, q, cnn, roles, ordered):
+    audit = SparseAudit(ordered)
     started = perf_counter()
-    with patch.object(torch.sparse, "mm", observe):
+    with audit:
         graph_features = model.backbone.graph_stage2(graph_inputs, graph, scene)
     stage_seconds = perf_counter() - started
-    require(len(calls) == 1, "Stage 2 did not execute the expected single graph multiply")
-    consumed, messages, actual = calls[0]
+    require(len(audit.calls) == 1, "Stage 2 did not execute the expected single graph multiply")
+    consumed, messages, actual = audit.calls[0]
     require(tensor_hash(consumed) == tensor_hash(graph) and torch.equal(actual, graph_features),
             "Native stage 2 did not use the selected graph")
     # Independent sparse edge accumulation, using the actual projected messages.
@@ -159,9 +174,6 @@ def replay(args):
     plan, capture = read(plan_path), read(capture_path)
     require(not plan["query_access"] and not plan["raw_gt_access"] and not capture["query_access"],
             "Only sealed development roles are allowed")
-    launch_file, = [path for path, value in plan["pins"].items() if value == LAUNCH_SHA]
-    check_files({launch_file: LAUNCH_SHA})
-    launch = read(launch_file)
     metadata = {r["role"]: r for r in capture["rows"]}
     code = Path(__file__).read_bytes()
     selector = Path(plan_masks.__code__.co_filename).read_bytes()
@@ -185,7 +197,7 @@ def replay(args):
                 result["settings"]["support_seed"] == split and result["settings"]["method"] == METHODS[1],
                 "Foreign selected development checkpoint")
         files = {str(case / n): result["artifacts"][n] for n in
-                 ("primary.pt", "raw-validation-000121.pt", "selected-probabilities.pt")}
+                 ("primary.pt", "primary.pt.json", "raw-validation-000121.pt", "selected-probabilities.pt")}
         files.update({graph_spec[n]: graph_spec[n + "_sha256"] for n in ("observation", "record")})
         files[role_spec["path"]] = role_spec["sha256"]
         require(all(capture["pins"].get(f) == h for f, h in files.items()), "Archive or approved role differs")
@@ -201,15 +213,20 @@ def replay(args):
         roles = {role: overlay[f"{role}_indices"] for role in ("train", "val")}
         labels = {role: overlay[f"{role}_labels"] for role in roles}
         item = dict(observation, **overlay)
-        original = select_case(launch, launch["code"], scene, seed, METHODS[1], "x_residual", phase="full_campaign")
-        runtime = SupportPrefix(original, split, {scene: item}, case)
-        torch.manual_seed(seed)
-        model = runtime.load_selected(case / "primary.pt", {scene: item},
-                                      case / "raw-validation-000121.pt", device="cpu")
+        model = load_model_checkpoint(case / "primary.pt", device="cpu")
         model.requires_grad_(False)
         require(state_id(model) == identity["frozen"] and not any(m.training for m in model.modules()),
                 "Frozen producer parameters or evaluation mode differ")
-        q, graph_input, graph, cnn, current = capture_native(model, scene, item, roles)
+        binding = model.training_config["target_bn_calibration"]
+        require(binding["raw_source_file_sha256"] == files[str(case / "raw-validation-000121.pt")],
+                "Calibrated checkpoint does not bind the original raw state")
+        verify_target_binding(model, bound_observation(model, item), context=CONTEXT, graph_policy=GRAPH_POLICY,
+                              source_state_sha256=binding["source_state_sha256"])
+        arithmetic = model.training_config.get("target_validation_arithmetic")
+        require(arithmetic in (None, TARGET_ARITHMETIC), "Unregistered historical validation arithmetic")
+        ordered = arithmetic is not None
+        with OrderedValidation() if ordered else nullcontext():
+            q, graph_input, graph, cnn, current = capture_native(model, scene, item, roles)
         ref = torch.load(case / "selected-probabilities.pt", map_location="cpu", weights_only=True)[scene]["val"]
         historical_error = verify_probability(current, tuple(ref[name] for name in HEADS))
         centers = distinct_role_centers(q, role_spec["shape"])
@@ -223,7 +240,7 @@ def replay(args):
         for arm, mask in masks.items():
             pruned = cut_edges(graph, mask)
             inputs, outputs, regions, messages, seconds, residual = render(
-                model, scene, graph_input, pruned, q, cnn, roles)
+                model, scene, graph_input, pruned, q, cnn, roles, ordered)
             if arm == "original":
                 baseline, projection = regions, messages
                 for actual, expected in zip(outputs, current, strict=True):
@@ -259,7 +276,7 @@ def replay(args):
             feature_path = staged / "selected-roles.pt"
             torch.save(dict(features=views, labels=labels, row_ids=roles, predictions=predictions), feature_path)
             receipt = dict(identity=identity, scene=scene, support_split=split, model_seed=seed,
-                           edge_match=eligibility, arms=arm_stats, stage=2, nodes=q.shape[1],
+                           edge_match=eligibility, arms=arm_stats, stage=2, ordered_arithmetic=ordered, nodes=q.shape[1],
                            pixels=q.shape[0], graph_sha256=tensor_hash(graph), q_sha256=tensor_hash(q),
                            feature_sha256=file_hash(feature_path), historical_probability_max_error=historical_error,
                            mask_seconds=mask_seconds, total_seconds=perf_counter() - started)
