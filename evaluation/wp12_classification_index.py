@@ -482,7 +482,25 @@ def p4_front_bn_engineering(archive):
         historical_fitting_table='p4_fitting.json uses the separately accepted 1500-update protocol')
 
 
-def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=None, wp04_duration_archive=None):
+def p4_short_queue_index(runs, pins):
+    from transfer.p4_queue_inspection import inspect
+
+    require(all(Path(pin["path"]).is_relative_to(runs) for pin in pins), "Queue receipts must be under the project runs root")
+    status = inspect(*pins)
+    marker = status.get("takeover")
+    pin = status.get("acceptance")
+    rows = [{k: row[k] for k in ("case", "state", "committed_updates")} for row in status["observed_cases"]]
+    return rows, dict(protocol=status["protocol"], status=status["status"],
+                      approved_updates=status["approved_updates"], committed_updates=status["committed_updates"],
+                      authoritative_takeover=marker["migration"]["sha256"] if marker else None,
+                      acceptance_sha256=pin["sha256"] if pin else None,
+                      eligible_cases=status["eligible_cases"], counts=status.get("counts"),
+                      scope="P4 paired 60-step development queue; excludes the #470 long fitting and DomainBN cohorts",
+                      input_receipts=[p["sha256"] for p in pins], new_optimizer_updates=0)
+
+
+def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=None, wp04_duration_archive=None,
+            p4_short_queue=None):
     factorial, matches = joint_factorial(runs, receipts)
     light = lightweight(receipts)
     legacy_rows, legacy_coverage = native_results(receipts)
@@ -506,6 +524,9 @@ def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=
         record = load(wp04_duration_archive, duration.NAME, duration.PIN)
         cohorts["wp04_duration"], details["wp04_duration"] = duration.recount(record, count_metrics)
         details["row_counts"]["wp04_duration"] = len(cohorts["wp04_duration"])
+    if p4_short_queue is not None:
+        cohorts["p4_short_queue"], details["p4_short_queue"] = p4_short_queue_index(runs, p4_short_queue)
+        details["row_counts"]["p4_short_queue"] = len(cohorts["p4_short_queue"])
     out.mkdir()
     outputs = {"summary.json": details, "index.json": dict(pins=PINS, legacy_joint=joint.RAW_PINS,
         tables={k:f"{k}.json" for k in cohorts}, retained_wp07_members=conditional["original_tables"],
@@ -518,6 +539,8 @@ def publish(runs, receipts, out, producer, p4_archive=None, *, front_bn_archive=
         outputs['index.json']['p4_front_bn_engineering_source'] = details['p4_front_bn_engineering']['input_receipts']
     if wp04_duration_archive is not None:
         outputs["index.json"]["wp04_duration_source"] = details["wp04_duration"]["input_receipts"]
+    if p4_short_queue is not None:
+        outputs["index.json"]["p4_short_queue_source"] = details["p4_short_queue"]["input_receipts"]
     outputs.update({f"{k}.json": v for k,v in cohorts.items()})
     for name,value in outputs.items():
         write_json(out / name, value)
@@ -534,6 +557,8 @@ def main(argv=None):
                         help='Add the sealed synthetic fixed-120 DomainBN engineering evidence')
     parser.add_argument("--wp04-duration-archive", type=Path,
                         help="Add the accepted Xuzhou 12/24-update development comparison")
+    parser.add_argument("--p4-short-queue-scope", nargs=2, metavar=("PATH", "SHA256"))
+    parser.add_argument("--p4-short-queue-release", nargs=2, metavar=("PATH", "SHA256"))
     parser.add_argument("--expected-commit", required=True)
     args = parser.parse_args(argv)
     code = code_snapshot()
@@ -543,6 +568,10 @@ def main(argv=None):
     fitting = args.p4_fitting_archive.resolve(strict=True) if args.p4_fitting_archive else None
     front_bn = args.p4_front_bn_engineering.resolve(strict=True) if args.p4_front_bn_engineering else None
     duration = args.wp04_duration_archive.resolve(strict=True) if args.wp04_duration_archive else None
+    queue_args = (args.p4_short_queue_scope, args.p4_short_queue_release)
+    require(all(queue_args) or not any(queue_args), "Bind both the P4 origin and its original release")
+    p4_queue = tuple(dict(path=str(Path(path).resolve(strict=True)), sha256=sha) for path, sha in queue_args) \
+        if all(queue_args) else None
     input_roots = (runs, receipts, *(path for path in (fitting, front_bn, duration) if path is not None))
     require(sys.platform == "linux" and code["commit"] == args.expected_commit and not out.exists()
             and all(out != root and root not in out.parents and out not in root.parents for root in input_roots),
@@ -550,7 +579,7 @@ def main(argv=None):
     with TemporaryDirectory(prefix=".wp12-index-", dir=out.parent) as scratch:
         result = Path(scratch) / "result"
         pins = publish(runs, receipts, result, code["commit"], fitting, front_bn_archive=front_bn,
-                       wp04_duration_archive=duration)
+                       wp04_duration_archive=duration, p4_short_queue=p4_queue)
         require_frozen_code(code)
         result.rename(out)
     print(json.dumps(pins, sort_keys=True))

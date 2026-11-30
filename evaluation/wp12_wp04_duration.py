@@ -99,6 +99,8 @@ def recount(receipt, count_metrics):
                    comparison_scope="within_budget_same_point_development_only",
                    across_budget_scope="short_run_persistence_on_same_points",
                    independent_confirmation=None, verified_24_updates=144, failed_attempt_updates=[0, 0],
+                   queue=dict(status="completed", completed_cases=6, committed_updates=144, eligible_cases=[],
+                              failed_zero_update_attempts=2),
                    new_index_updates=0, fused_correct_difference=fused,
                    fused_improved_seeds={budget: sum(n > 0 for n in values) for budget, values in fused.items()},
                    focal=focal, archive_readback=archives,
