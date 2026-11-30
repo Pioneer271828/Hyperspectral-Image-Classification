@@ -13,6 +13,7 @@ from evaluation.wp06_frozen_donor import capture
 from evaluation.wp08_remote_slots import MODES, replay, require
 from research_runtime import hash_file
 from scripts.run_wp06_frozen_donor import pavia, xuzhou
+from scripts.run_wp08_frozen_slots import honghu
 from transfer.development_block_probe import VIEWS
 from transfer.native_scale_observation import from_bank
 from transfer.shared_gpu_lease import observed_cuda_device, physical_lease
@@ -25,8 +26,14 @@ def measure(args):
     require(hash_file(args.registration) == args.registration_sha, "Remote plan digest differs")
     reg = json.loads(args.registration.read_text())
     require(reg["protocol_sha256"] == hash_file(args.protocol), "Wrong CUDA replay protocol")
-    scenes = (pavia(args.project, previous["sources"]["paviaU"], protocol["models"]),
-              xuzhou(args.project, args.preflight, previous["sources"]["xuzhou"], protocol["models"]))
+    if args.honghu:
+        released, _ = honghu(args.project, protocol)
+        scenes = (released,)
+        scales = {"whu-honghu": protocol["supplemental_honghu"]["scale"]}
+    else:
+        scenes = (pavia(args.project, previous["sources"]["paviaU"], protocol["models"]),
+                  xuzhou(args.project, args.preflight, previous["sources"]["xuzhou"], protocol["models"]))
+        scales = {name: source["graph_scale"] for name, source in previous["sources"].items()}
     rows = []
     with physical_lease(args.gpu):
         free, utilization = subprocess.check_output(["nvidia-smi", "-i", args.gpu,
@@ -43,7 +50,7 @@ def measure(args):
                 entry = reg["cases"][f"{scene.dataset}-{seed}-{index}"]
                 actual, _ = from_bank(scene.bank, "devval", scene.rows[index-1]["id"], VIEWS["full"], 1, reg["commit"])
                 require(actual.receipt["observation"] == entry["observation"], "CUDA measurement read a foreign block")
-                info = capture(model, actual, reg["commit"], previous["sources"][scene.dataset]["graph_scale"])
+                info = capture(model, actual, reg["commit"], scales[scene.dataset])
                 branch = deepcopy(model.backbone.HGNN_Branch).to("cuda")
                 regions = info.regions.to("cuda")
                 for mode in MODES:
@@ -80,6 +87,7 @@ def main():
         p.add_argument(f"--{key}", type=Path, required=True)
     p.add_argument("--registration-sha", required=True)
     p.add_argument("--gpu", required=True)
+    p.add_argument("--honghu", action="store_true")
     torch.set_num_threads(1)
     measure(p.parse_args())
 
