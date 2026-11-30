@@ -32,7 +32,7 @@ def event(child, name):
 
 
 class Session:
-    def __init__(self, stack, opts, arm, target, rule):
+    def __init__(self, stack, opts, arm, target, rule, lease_fd):
         self.arm = arm
         self.start = perf_counter_ns()
         errors = stack.enter_context(target.with_suffix(".stderr.log").open("xb"))
@@ -40,7 +40,8 @@ class Session:
             sys.executable, "-B", str(ENTRY), "--expected-commit", opts.expected_commit,
             "--producer", str(opts.producer), "--capsule", str(opts.capsule), "--proof-dir", str(opts.proof_dir),
             "--references", str(opts.reference_dir / "reference-hashes.json"), "--arm", arm, "--out", str(target),
-        ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0))
+            "--lease-fd", str(lease_fd),
+        ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0, pass_fds=(lease_fd,)))
         stack.callback(self.kill)
         row = event(self.child, "ready")
         assert (row["arm"], row["commit"], row["producer"], row["gpu"], row["observations_sha256"]) == (
@@ -80,7 +81,7 @@ def ordered(arms, offset):
     return arms[offset:] + arms[:offset]
 
 
-def run(args, root, rule):
+def run(args, root, rule, lease_fd):
     arms = rule["arms"]
     warm, cold = [], []
     scans = rule["warmup_scans"] + rule["warm_measured_scans"]
@@ -88,7 +89,7 @@ def run(args, root, rule):
     warm_root.mkdir()
     cold_root.mkdir()
     with ExitStack() as stack:
-        workers = {arm: Session(stack, args, arm, warm_root / arm, rule) for arm in arms}
+        workers = {arm: Session(stack, args, arm, warm_root / arm, rule, lease_fd) for arm in arms}
         for i in range(scans):
             order = ordered(arms, i)
             rows = {arm: workers[arm].scan(i) for arm in order}
@@ -100,7 +101,7 @@ def run(args, root, rule):
         rows = {}
         for arm in order:
             with ExitStack() as stack:
-                worker = Session(stack, args, arm, cold_root / f"{i:02d}-{arm}", rule)
+                worker = Session(stack, args, arm, cold_root / f"{i:02d}-{arm}", rule, lease_fd)
                 row = worker.scan(0)
                 first = elapsed(worker.start)
                 process_total = worker.finish(1)
@@ -122,8 +123,8 @@ def main():
         raise ValueError("Bind the original qualified physical GPU")
     root = external_directory(args.out)
     root.mkdir()
-    with dispatch_lease(rule["gpu"]):
-        result = run(args, root, rule)
+    with dispatch_lease(rule["gpu"]) as lease:
+        result = run(args, root, rule, lease.fileno())
     verify_checkout(ROOT, args.expected_commit)
     write_json(root / "session.json", result)
 

@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -79,6 +80,15 @@ class QualifiedProducer:
         self.deployment, self.torch, self.tensor_hash = deployment, torch, tensor_hash
         self.source, self.require_frozen_code = source, require_frozen_code
 
+    def require_physical_device(self):
+        gpu = self.rule["gpu"]
+        torch = self.torch
+        if os.environ.get("CUDA_VISIBLE_DEVICES") != gpu or not torch.cuda.is_available() or torch.cuda.device_count() != 1:
+            raise ValueError("Expose only the original qualified physical GPU")
+        actual = str(torch.cuda.get_device_properties(0).uuid).lower().removeprefix("gpu-")
+        if actual != gpu.removeprefix("GPU-"):
+            raise ValueError("The actual CUDA device differs from the physical lease")
+
     def run(self, destination, arm):
         request = "fp32" if arm == "budget-fp32" else "qat-first"
         proof = self.proofs.get(arm)
@@ -133,6 +143,7 @@ def main():
     parser.add_argument("--proof-dir", type=Path, required=True)
     parser.add_argument("--references", type=Path, required=True)
     parser.add_argument("--arm", choices=("budget-fp32", "reference", "optimized"), required=True)
+    parser.add_argument("--lease-fd", type=int, help="Inherited shared lease descriptor for a coordinated scan")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     started = perf_counter_ns()
@@ -142,16 +153,19 @@ def main():
         raise ValueError("Run in a fresh LXC memory directory outside either checkout and the capsule")
     rule = read_json(CONTRACT)
     producer = QualifiedProducer(source, capsule, args.proof_dir.resolve(strict=True), args.references.resolve(strict=True), rule)
-    out.mkdir()
-    emit(dict(event="ready", commit=args.expected_commit, producer=producer.code["commit"], arm=args.arm,
-              startup_ms=elapsed(started), observations_sha256=rule["observations_sha256"], gpu=rule["gpu"]))
+    from transfer.shared_gpu_lease import physical_lease
     count = 0
-    for line in sys.stdin:
-        seq = accept(line, count)
-        emit(dict(event="scan", **publish_scan(producer, args.arm, out, seq)))
-        count += 1
-    producer.require_frozen_code(producer.code)
-    verify_checkout(ROOT, args.expected_commit)
+    with physical_lease(rule["gpu"], args.lease_fd):
+        producer.require_physical_device()
+        out.mkdir()
+        emit(dict(event="ready", commit=args.expected_commit, producer=producer.code["commit"], arm=args.arm,
+                  startup_ms=elapsed(started), observations_sha256=rule["observations_sha256"], gpu=rule["gpu"]))
+        for line in sys.stdin:
+            seq = accept(line, count)
+            emit(dict(event="scan", **publish_scan(producer, args.arm, out, seq)))
+            count += 1
+        producer.require_frozen_code(producer.code)
+        verify_checkout(ROOT, args.expected_commit)
     emit(dict(event="eof", completed_scans=count, labels_read=0, optimizer_updates=0, query_reads=0))
 
 

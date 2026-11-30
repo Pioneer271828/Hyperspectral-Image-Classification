@@ -136,13 +136,14 @@ def main():
                                  args.reference_dir / "reference-hashes.json", rule)
     # Imported only after binding the unchanged executable and its own code.
     from research_runtime import write_json
-    from transfer.shared_gpu_lease import dispatch_lease
+    from transfer.shared_gpu_lease import physical_lease
     out = args.out.resolve()
     if not out.is_relative_to("/dev/shm") or any(out.is_relative_to(x) for x in (ROOT, producer.capsule, producer.source)):
         raise ValueError("Use a new LXC memory directory outside source and the original capsule")
     out.mkdir()
     profile, observations = {}, {}
-    with dispatch_lease(rule["gpu"]):
+    with physical_lease(rule["gpu"]):
+        producer.require_physical_device()
         for arm in rule["arms"]:
             profile_dir, layer_dir = out / (arm + "-profile"), out / (arm + "-layers")
             profile_dir.mkdir()
