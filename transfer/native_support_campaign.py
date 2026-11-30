@@ -127,6 +127,12 @@ def _live_policy(case, arm):
     return dict(version=1, arm=arm, warmup=2, every=2, device=case["live_device"])
 
 
+def _live_trial(case):
+    trial = _trial("local", case["support_seed"])
+    trial["schedule"]["updates"] = case["budget"]
+    return trial
+
+
 def _load_pt(pin):
     return torch.load(io.BytesIO(dev._read(pin)), map_location="cpu", weights_only=True)
 
@@ -136,8 +142,7 @@ def _factory(case, data, arm, *, donor=None):
     settings = dict(plan=plan, policy=None, lr=1e-4, torch_seed=case["torch_seed"],
                     expected_plan_hash=plan.plan_hash, expected_policy_hash=None)
     if "live_device" in case:
-        trial = _trial("local", case["support_seed"])
-        trial["schedule"]["updates"] = case["budget"]
+        trial = _live_trial(case)
         extras = dict(bank=bank, live=_live_policy(case, arm))
         cls = NativeSupportRun
     elif case["work_package"] == "WP07":
@@ -187,7 +192,7 @@ def _case_data(case, *, bank=True):
 
 def _arms(case):
     if "live_device" in case:
-        return {arm: _live_policy(case, arm) for arm in case["contracts"]}
+        return {arm: _live_trial(case) for arm in case["contracts"]}
     return {arm: (WP07[arm] if case["work_package"] == "WP07" else
                   (None if arm == "off" else _trial(arm, case["support_seed"])))
             for arm in case["contracts"]}
@@ -279,6 +284,13 @@ def read_registration(pin, code):
     if (value["version"] not in (2, 3) or value["scope"] != "synthetic" or value["maximum_updates"] != expected
             or value["code"] != {k: code[k] for k in ("commit", "branch", "source_hash")}):
         raise ValueError("Wrong frozen native campaign or source")
+    if value["version"] == 3:
+        device = value["device"]
+        seeds = SEEDS if device == "cpu" else SEEDS[:1]
+        if set(value["cases"]) != {f"wp08-live-nine8-{seed}" for seed in seeds} or any(
+                r["live_device"] != device or r["budget"] != 8 or set(r["contracts"]) != set(LIVE_ARMS)
+                for r in value["cases"].values()):
+            raise ValueError("Invalid fixed matrix of live native pairs")
     return Path(pin["path"]).parent, value
 
 
