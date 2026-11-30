@@ -1,0 +1,23 @@
+{
+  "prior_role_contract": "docs/references/wp06-wp08-frozen-donor-protocol.json",
+  "models": [64, 512, 2048],
+  "scenes": ["paviaU", "xuzhou"],
+  "role": "devval",
+  "view": "full",
+  "factor": 1,
+  "k": 1,
+  "distance_bins": [8, 12, 16, 20, 24, 32, 40],
+  "minimum_candidates": 3,
+  "random_seed": 23891,
+  "descriptor": "unlabeled area-weighted Q-pooled released spectra plus frozen graph stage 1 cosine",
+  "normalization": "move weakest original nonself coefficient to one new directed source; all other coefficients unchanged",
+  "synthetic": {
+    "steps": 64,
+    "split": 23,
+    "learning_rate": 0.002,
+    "train_stream": 90713,
+    "confirmation_stream": 90719,
+    "confirmation_pairs": 12
+  },
+  "query": false
+}
