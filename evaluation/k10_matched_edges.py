@@ -1,6 +1,5 @@
 """Directed, degree-matched deletion on pre-normalized native graph support."""
 
-from collections import defaultdict
 from itertools import combinations
 
 import numpy as np
@@ -26,50 +25,51 @@ def sparse_graph(adjacency):
     return graph
 
 
-def distance_bin(centers, first, second, bins):
-    return int(np.searchsorted(bins, np.linalg.norm(centers[first] - centers[second]), side="right"))
-
-
 def plan_masks(graph, centers, contract):
     """Only enumerate weight-discriminated K2,2 motifs with equal binned distances."""
     graph = sparse_graph(graph)
     n = graph.shape[0]
-    receivers, senders = graph.indices().tolist()
+    coordinates = np.asarray(centers, dtype=np.float64)
+    require(coordinates.shape == (n, 2) and np.isfinite(coordinates).all(), "Invalid native graph coordinates")
+    receiver_ids, sender_ids = graph.indices().numpy()
+    receivers, senders = receiver_ids.tolist(), sender_ids.tolist()
     weights = dict(zip(zip(receivers, senders), graph.values().tolist(), strict=True))
-    candidates = defaultdict(list)
-    bins = contract["distance_bins_pixels"]
-    neighbors = [[] for _ in range(n)]
+    bins = np.square(contract["distance_bins_pixels"])
+    squared = ((coordinates[receiver_ids] - coordinates[sender_ids]) ** 2).sum(1)
+    distance_bins = dict(zip(weights, np.searchsorted(bins, squared, side="right").tolist(), strict=True))
+    incoming = [[] for _ in range(n)]
+    outgoing = [set() for _ in range(n)]
     for row, col in weights:
         if row != col:
-            neighbors[row].append(col)
-    # Group receiver pairs whose two diagonals have identical bin multisets.
-    for row, neighbors_in_row in enumerate(neighbors):
-        for left, right in combinations(neighbors_in_row, 2):
-            a, b = (distance_bin(centers, row, col, bins) for col in (left, right))
-            # For bins a,b in the first row and c,d in the second, {a,d}={b,c}.
-            # This holds when both rows are internally constant, or have identical signatures.
-            signature = () if a == b else (a, b)
-            candidates[left, right, signature].append(row)
+            incoming[row].append(col)
+            outgoing[col].add(row)
     limit = min(int((len(weights) - n) * contract["delete_fraction_cap"]) // 2, contract["motif_cap"])
     used = set()
     motifs = []
     equal_mass = 0
-    for (left, right, _), rows in sorted(candidates.items()):
+    for first, senders_for_first in enumerate(incoming):
         if len(motifs) == limit:
             break
-        if left in used or right in used:
+        if first in used:
             continue
-        eligible = [row for row in rows if row not in used]
-        for first, second in combinations(eligible, 2):
-            diagonal = [(first, left), (second, right)]
-            alternate = [(first, right), (second, left)]
-            a, b = (sum(weights[edge] for edge in pair) for pair in (diagonal, alternate))
-            if a == b:
-                equal_mass += 1
-                continue
-            motifs.append((diagonal, alternate) if a > b else (alternate, diagonal))
-            used.update((first, second, left, right))
-            break
+        for left, right in combinations((col for col in senders_for_first if col not in used), 2):
+            receivers_for_both = sorted((outgoing[left] & outgoing[right]) - used)
+            for second in receivers_for_both:
+                if second <= first:
+                    continue
+                diagonal = [(first, left), (second, right)]
+                alternate = [(first, right), (second, left)]
+                if sorted(distance_bins[e] for e in diagonal) != sorted(distance_bins[e] for e in alternate):
+                    continue
+                a, b = (sum(weights[edge] for edge in pair) for pair in (diagonal, alternate))
+                if a == b:
+                    equal_mass += 1
+                    continue
+                motifs.append((diagonal, alternate) if a > b else (alternate, diagonal))
+                used.update((first, second, left, right))
+                break
+            if first in used:
+                break
     masks = {"original": []}
     if len(motifs) >= contract["minimum_motifs"]:
         # Uniform on binary motif choices excluding the two homogeneous masks.
