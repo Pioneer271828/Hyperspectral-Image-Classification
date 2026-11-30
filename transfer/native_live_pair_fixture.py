@@ -69,4 +69,4 @@ def open_fixture(root, scene, fixture):
         raise ValueError("Unknown synthetic science scene")
     pin=file_pin(folder/f"{scene}.json")
     release,_,model=make(scene)
-    return custody.Bank(json_pin(root,pin),root,release),pin,SimpleNamespace(baseline=model)
+    return custody.Bank(json_pin(root,pin),folder,release),pin,SimpleNamespace(baseline=model)
