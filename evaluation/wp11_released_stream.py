@@ -16,19 +16,37 @@ from inference.wp11_call_budget import (
 from inference.wp11_frozen_deployment import deployment_arithmetic, open_runtime, read_inputs, sha
 from inference.wp11_online import open_stream
 from model.research_config import digest
-from research_runtime import require_frozen_code, tensor_hash
+from research_runtime import ROOT, require_frozen_code, tensor_hash
 from transfer.container_runtime import training_container_kind
 
 SCOPE = "paper_c_s2036_original_development_image_only"
 AXES = "164dbcc35c4b83be4fbfa4d7a2f91f4fb291d0d3e231f1524110da028aefe005"
 MODES = ("fixed_light", "fixed_full", "hash_direct")
+MATCHED_MODELS = ROOT / "docs/references/wp11-matched-real-cost.json"
+ORIGINAL_AXES_RELEASE = "7bf59dd5b32228d3c5192458ef74cfc1440a0a08c9b8007d826fae5cb14ce68d"
+
+
+def comparison_roster():
+    return json.loads(MATCHED_MODELS.read_bytes())
+
+
+def publication(case):
+    entry = comparison_roster()["cases"].get(case.name)
+    if entry is None:
+        return dict(scope=SCOPE, model_seed=2036, method="source_pretrained_full_finetune",
+                    setup_sha256=PINS["setup"], contract_sha256=PINS["contract"])
+    scope = SCOPE if entry["setup_sha256"] == PINS["setup"] else f"paper_c_{case.name}_development_image_only"
+    return dict(entry, scope=scope)
 
 
 def archives(case):
-    setup, contract = (json.loads(authenticated(case / (name + ".json"), PINS[name]))
+    binding = publication(case)
+    setup, contract = (json.loads(authenticated(case / (name + ".json"), binding[name + "_sha256"]))
                        for name in ("setup", "contract"))
     require(contract["normalization"] == "checkpoint_original" and not contract["confirmation"]
-            and contract["frozen_model_seed"] == 2036 and contract["original_method"] == "source_pretrained_full_finetune",
+            and contract["frozen_model_seed"] == binding["model_seed"]
+            and contract["original_method"] == binding["method"]
+            and setup["input_hash"] == comparison_roster()["input_sha256"],
             "Release requires the original admitted development case")
     return setup, contract
 
@@ -38,16 +56,31 @@ def axes_identity(axes):
                    for key, (coordinates, waves, scale) in axes.items()})
 
 
-def prepare_release(case, lazy_root, out):
+def released_axes(stage, pin):
+    require(pin == ORIGINAL_AXES_RELEASE, "Use the previously approved Paper C geometry release")
+    release = json.loads(authenticated(stage / "release.json", pin))
+    require(release["purpose"] == SCOPE and release["setup_pin"] == PINS["setup"]
+            and release["contract_pin"] == PINS["contract"] and release["geometry_pin"] == AXES,
+            "Reused axes have a foreign publication")
+    data = authenticated(stage / "axes.pt", release["files"]["axes.pt"])
+    return torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+
+
+def prepare_release(case, lazy_root, out, *, reuse_axes=None):
     """Stage model bytes and small input descriptors outside the arrival window."""
     setup, contract = archives(case)
-    _, lazy = read_inputs(lazy_root, LAZY_PIN)
-    axes = published_axes(lazy)
+    if reuse_axes is None:
+        _, lazy = read_inputs(lazy_root, LAZY_PIN)
+        axes = published_axes(lazy)
+    else:
+        axes = released_axes(Path(reuse_axes[0]), reuse_axes[1])
     require(axes_identity(axes) == AXES, "Unexpected admitted geometry")
     files, states = publish_models(contract, setup, out)
     torch.save(axes, out / "axes.pt")
     files["axes.pt"] = sha(out / "axes.pt")
-    release = dict(schema=1, purpose=SCOPE, setup_pin=PINS["setup"], contract_pin=PINS["contract"],
+    binding = publication(case)
+    release = dict(schema=1, purpose=binding["scope"], setup_pin=binding["setup_sha256"],
+                   contract_pin=binding["contract_sha256"],
                    geometry_pin=AXES, files=files, states=states)
     path = out / "release.json"
     with path.open("x", encoding="utf-8") as file:
@@ -58,12 +91,14 @@ def prepare_release(case, lazy_root, out):
 
 class ReleasedObservations:
     def __init__(self, case, stage, expected):
+        binding = publication(case)
+        self.scope = binding["scope"]
         self.setup, contract = archives(case)
         self.release = json.loads(authenticated(stage / "release.json", expected))
         release = self.release
         require(set(release) == {"schema", "purpose", "setup_pin", "contract_pin", "geometry_pin", "files", "states"}
-                and release["schema"] == 1 and release["purpose"] == SCOPE
-                and release["setup_pin"] == PINS["setup"] and release["contract_pin"] == PINS["contract"]
+                and release["schema"] == 1 and release["purpose"] == self.scope
+                and release["setup_pin"] == binding["setup_sha256"] and release["contract_pin"] == binding["contract_sha256"]
                 and release["states"] == self.setup["models"] and release["geometry_pin"] == AXES
                 and set(release["files"]) == {"axes.pt", "full.pt", "full.json", "light.pt"},
                 "Unapproved deployment release")
@@ -100,9 +135,10 @@ def main(args, code, out):
             or not out.is_relative_to(Path("/dev/shm"))):
         raise ValueError("The released replay requires an explicit device in the authorized LXC memory filesystem")
     if args.command == "publish-released-stream":
-        pin = prepare_release(args.paper_case, args.original_capsule, out)
+        pin = prepare_release(args.paper_case, args.original_capsule, out,
+                              reuse_axes=getattr(args, "reuse_released_axes", None))
         require_frozen_code(code)
-        emit(dict(event="published", scope=SCOPE, release_sha256=pin))
+        emit(dict(event="published", scope=publication(args.paper_case)["scope"], release_sha256=pin))
         return
 
     graph_checks = getattr(args, "fp32_graph_checks", "reference")
@@ -123,13 +159,14 @@ def serve(args, code, out, device, execution, graph_checks):
             "Select an external memory journal, outside the admitted release")
     init = perf_counter_ns()
     source = ReleasedObservations(args.paper_case, stage, args.release_sha256)
+    measure_cost = getattr(args, "record_request_cost", False)
     full_loads = []
     runtime = open_runtime(stage, source.release, "full" if args.policy == "fixed_full" else "direct",
                            full_loads=full_loads, device=device, graph_checks=graph_checks)
-    with open_stream(out, runtime, commit=code["commit"], fixture=SCOPE, threshold=None, min_coverage=0.,
+    with open_stream(out, runtime, commit=code["commit"], fixture=source.scope, threshold=None, min_coverage=0.,
                      heavy_budget=args.heavy_budget, decision=args.policy, seed=args.seed,
                      release=args.release_sha256, execution=execution) as stream:
-        emit(dict(event="ready", scope=SCOPE, policy=stream.policy, setup_ms=elapsed(init)))
+        emit(dict(event="ready", scope=source.scope, policy=stream.policy, setup_ms=elapsed(init)))
         invocation = perf_counter_ns()
         for line in sys.stdin:
             arrival = perf_counter_ns()
@@ -139,7 +176,10 @@ def serve(args, code, out, device, execution, graph_checks):
             request = source.request(row["request_id"])
             materialized_ms = elapsed(arrival)
             before = len(full_loads)
-            result = stream.consume(row["seq"], request, retry_pending=args.retry_interrupted)
+            result = stream.consume(row["seq"], request, retry_pending=args.retry_interrupted,
+                                    measure_cost=measure_cost)
+            if measure_cost:
+                result["heavy_artifact_reads_ms"] = full_loads[before:]
             emit(dict(event="response", **result, input_sha256=request.identity,
                       materialized_ms=materialized_ms, arrival_to_ready_ms=elapsed(arrival),
                       new_heavy_weight_reads=len(full_loads) - before))

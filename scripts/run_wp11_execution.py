@@ -73,7 +73,9 @@ def frozen_commands(commands):
     for stage in (release, serve):
         stage.add_argument("--paper-case", type=Path, required=True)
         stage.add_argument("--out", type=Path, required=True)
-    release.add_argument("--original-capsule", type=Path, required=True)
+    geometry = release.add_mutually_exclusive_group(required=True)
+    geometry.add_argument("--original-capsule", type=Path)
+    geometry.add_argument("--reuse-released-axes", nargs=2, metavar=("PATH", "SHA256"))
     serve.add_argument("--release", type=Path, required=True)
     serve.add_argument("--release-sha256", required=True)
     serve.add_argument("--policy", choices=("fixed_light", "fixed_full", "hash_direct"), required=True)
@@ -81,6 +83,7 @@ def frozen_commands(commands):
     serve.add_argument("--heavy-budget", type=int)
     serve.add_argument("--retry-interrupted", action="store_true")
     serve.add_argument("--gpu", metavar="PHYSICAL_UUID")
+    serve.add_argument("--record-request-cost", action="store_true")
     stream = commands.add_parser("deploy-stream", help="Run the synthetic-only causal WP11 fixture")
     stream.add_argument("--engineering-fixture", action="store_true", required=True)
     stream.add_argument("--heavy-budget", type=int, required=True)

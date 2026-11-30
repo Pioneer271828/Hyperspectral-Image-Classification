@@ -68,3 +68,16 @@ class ReleasedBudgetTests(TestCase):
             self.assertEqual(repeat["route"], "light")
             self.assertEqual(repeat["counts"]["full_calls"], 0)
             self.assertEqual(stream.summary()["counts"]["full_calls"], 1)
+
+    def test_measurement_is_ephemeral_and_does_not_time_replayed_inference(self):
+        request = fixture_request(3, "known")
+        with self.stream(0) as stream:
+            result = stream.consume(0, request, measure_cost=True)
+            self.assertEqual(result["status"], "published")
+            self.assertGreater(result["operation_cost"]["synchronized_model_and_graph_ms"], 0)
+            self.assertEqual(result["operation_cost"]["graph_ms"], 0)
+            replay = stream.consume(0, request, measure_cost=True)
+            self.assertTrue(replay["replayed"])
+            self.assertNotIn("operation_cost", replay)
+        saved = torch.load(self.root / "000000000000.result.pt", weights_only=True)
+        self.assertNotIn("operation_cost", saved["record"])

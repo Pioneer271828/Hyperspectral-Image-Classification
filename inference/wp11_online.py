@@ -151,7 +151,7 @@ class Stream:
         if row["overage"]:
             self.overage_causes[row["route_reason"]] += row["overage"]
 
-    def consume(self, seq, request, *, fault=None, retry_pending=False):
+    def consume(self, seq, request, *, fault=None, retry_pending=False, measure_cost=False):
         if type(seq) is not int or not 0 <= seq < 10**12 or fault not in (None, "light", "full"):
             raise ValueError("Invalid stream sequence or fixture fault")
         started = perf_counter_ns()
@@ -177,8 +177,17 @@ class Stream:
         intent = dict(seq=seq, attempt=attempt, request=key, contract=self.contract_hash, allow_full=allow_full)
         _publish(self.root / f"{seq:012}.{attempt:06}.intent.json", lambda file: file.write(_json_bytes(intent)))
         intents.append(intent)
+        timing = {}
         try:
+            execute_started = perf_counter_ns() if measure_cost else None
             result = self._execute(request, choice, allow_full, fault)
+            if measure_cost:
+                timing = dict(operation_cost={
+                    "placement_and_runtime_ms": (perf_counter_ns() - execute_started) / 1e6,
+                    "synchronized_model_and_graph_ms": result["elapsed_ms"],
+                    "cuda_event_ms": result["gpu_event_ms"],
+                    "graph_ms": result["graph_ms"],
+                })
             route = result["routes"][0]
             route_kind, route_reason = route["route"], route["reason"]
             counts = result["counts"]
@@ -204,7 +213,7 @@ class Stream:
         _publish(self.root / f"{seq:012}.result.pt",
                  lambda file: torch.save(dict(record=row, record_hash=pin, predictions=heads), file))
         self._accept(row, pin)
-        return {**row, "replayed": False, "response_ms": (perf_counter_ns() - started) / 1e6}
+        return {**row, "replayed": False, "response_ms": (perf_counter_ns() - started) / 1e6, **timing}
 
     def _execute(self, request, decision, allow_full, fault):
         if "execution" in self.policy and request.x.device.type == "cpu":
