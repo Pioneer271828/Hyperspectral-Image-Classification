@@ -238,6 +238,38 @@ def capture_context(model, scene, role, admission, source_state, timing=None, *,
                 graph_features=frame["descriptor"], mandatory=[])
 
 
+def forward_released_observation(model, actual, producer, role, *, graph_scale, selector=None,
+                                 training_step=None, execution=None):
+    """Use the original support layers with a bank-authenticated native observation."""
+    from transfer.native_scale_observation import forward
+
+    receipt = actual.verify(producer, role)
+    if (not isinstance(model, NativeSupportModel) or _active.get() is not None
+            or (training_step is not None) != (selector is not None and role == "devtrain")
+            or (training_step is not None and not model.training)
+            or (role == "devval" and model.training)):
+        raise ValueError("Bank forward requires one explicit role and support binding")
+    if selector is not None and (selector.context["role"] != role or
+            selector.identity["block_input"] != receipt["observation"]):
+        raise ValueError("Live support belongs to a different bank observation")
+    timing, detailed = {}, {}
+    frame = dict(backbone=model.backbone, selector=selector, capture=selector is None,
+                 detail=False, timing=detailed, training_step=training_step)
+    token = _active.set(frame)
+    try:
+        result, trace = forward(model, actual, producer, role, graph_scale=graph_scale,
+                                timed=timing, execution=execution)
+    finally:
+        _active.reset(token)
+    if selector is not None:
+        if trace["grid"] != selector.identity["grid"]:
+            raise ValueError("Bank graph differs from its predeclared region grid")
+        trace["live_support"] = frame["trace"]
+    timing["graph_seconds"] = list(timing["graph_seconds"]) if isinstance(timing["graph_seconds"], list) else [timing["graph_seconds"]]
+    timing["native_layers"] = detailed
+    return result, trace, frame, timing
+
+
 def make_bank(baseline, scene, record, plan, admission, scorer_seed, timing=None):
     source = NativeSupportModel.initialize(baseline, scorer_seed)
     source_state = state_hash(baseline)

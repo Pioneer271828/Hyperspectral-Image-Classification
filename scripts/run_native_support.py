@@ -26,6 +26,21 @@ def main():
     registration = actions.add_parser("register")
     registration.add_argument("--root", required=True)
     registration.add_argument("--live-device", help="Opt into matched live refresh on cpu or an explicit GPU UUID")
+    for name in ("pair-prepare", "pair-zero-audit", "pair-stage", "pair-audit", "pair-summarize"):
+        pair = actions.add_parser(name)
+        pair.add_argument("--runs", required=True)
+        pair.add_argument("--out", required=True)
+        if name != "pair-prepare":
+            pair.add_argument("--proposal", nargs=2, required=True)
+        if name in ("pair-stage","pair-audit"):
+            pair.add_argument("--approval", nargs=2)
+            pair.add_argument("--scene", required=True)
+            pair.add_argument("--seed", type=int, required=True)
+        if name == "pair-stage":
+            pair.add_argument("--arm", required=True)
+            pair.add_argument("--phase", choices=("prefix","resume","completed"), required=True)
+        if name == "pair-summarize":
+            pair.add_argument("--audit", nargs=2, action="append", default=[])
     for name in ("preflight", "stage", "freeze", "audit", "cost", "real-probe", "live-real-probe", "supplement"):
         action = actions.add_parser(name)
         if name == "live-real-probe":
@@ -65,7 +80,21 @@ def main():
     if code["commit"] != args.expected_commit:
         parser.error("Exact frozen experiment SHA required")
     require_frozen_code(code)
-    if args.action == "register":
+    if args.action.startswith("pair-"):
+        from transfer import native_live_pair as design, native_live_pair_execution as pair
+        if args.action == "pair-prepare":
+            result = design.prepare(args.runs,args.out,code)
+        else:
+            proposal = pin(args.proposal)
+            if args.action == "pair-zero-audit":
+                result = pair.zero_audit(args.runs,proposal,code,args.out)
+            elif args.action == "pair-summarize":
+                result = pair.summarize(args.runs,proposal,[pin(row) for row in args.audit],args.out)
+            else:
+                authority = None if args.approval is None else pin(args.approval)
+                scope = (args.runs,args.out,proposal,authority,code,args.scene,args.seed)
+                result = pair.stage(*scope,args.arm,args.phase) if args.action == "pair-stage" else pair.audit(*scope)
+    elif args.action == "register":
         result = campaign.register(args.root, code, live_device=args.live_device)
     elif args.action == "preflight":
         result = campaign.preflight(pin(args.registration), code)

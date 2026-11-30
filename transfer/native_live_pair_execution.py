@@ -1,0 +1,220 @@
+"""Append-only, independently released WP08 paired execution and audit."""
+
+import csv
+from pathlib import Path
+from time import perf_counter
+
+import numpy as np
+import torch
+
+from evaluation.frozen_training_stages import json_pin
+from joint_training import _run_lock
+from research_runtime import external_directory
+from scripts.run_native_released_points import arithmetic, check_real_route
+from transfer import native_scale_training as training, registered_development as dev
+from transfer.g3_training import state_hash
+from transfer.native_live_pair import ARMS, HEADS, PLAN, SEEDS, PairedRefreshProvider, approval
+from transfer.native_scale_campaign import packet
+from transfer.p4_runtime_device import gate
+
+
+def _scope(root, destination, proposal, release, code, scene, seed):
+    root, destination = map(external_directory, (root, destination))
+    if destination == root or not destination.is_relative_to(root) or destination.exists() and not destination.is_dir():
+        raise ValueError("WP08 destination must be a distinct external child of the runs root")
+    plan, token = approval(root,proposal,release,code,destination,scene,seed)
+    return root,destination,plan["scopes"][scene],token
+
+
+def _provider(root, destination, proposal, release, code, scene, seed, arm, scope, token):
+    return PairedRefreshProvider(root,proposal,scope,code,scene,seed,arm,approval_pin=release,
+                                 token=token,destination=destination/arm)
+
+
+def stage(root, destination, proposal, release, code, scene, seed, arm, phase):
+    root,destination,scope,token = _scope(root,destination,proposal,release,code,scene,seed)
+    if phase not in ("prefix","resume","completed"):
+        raise ValueError("WP08 requires the approved split path")
+    provider = _provider(root,destination,proposal,release,code,scene,seed,arm,scope,token)
+    folder = provider.destination
+    folder.mkdir(parents=True,exist_ok=True)
+    uuid = token["physical_uuid"]
+    with _run_lock(folder), arithmetic(root,uuid) as execution:
+        prior_phase = check_real_route(folder,phase)
+        spec = provider.contract(scope["classes"],seed,arm,1,code["commit"],numeric=execution.numeric)
+        path = folder/"registration.json"
+        registration = dev._pin(path) if path.is_file() else dev._json_new(path,spec)
+        if json_pin(root,registration) != spec:
+            raise ValueError("Registered scope changed after consuming a prior phase")
+        if uuid is not None:
+            gate(uuid)
+        prior = None
+        if prior_phase is not None:
+            receipt = json_pin(root,dev._pin(folder/f"{prior_phase}.json"))
+            if (receipt["registration"] != registration or receipt["phase"] != prior_phase
+                    or Path(receipt["checkpoint"]["path"]) != folder/f"{prior_phase}.pt"):
+                raise ValueError("WP08 checkpoint belongs to another interval")
+            prior = packet(receipt["checkpoint"],root)
+        dev._json_new(folder/f"{phase}.intent.json",dict(registration=registration,phase=phase))
+        checkpoint = folder/f"{phase}.pt"
+        try:
+            observed = training.execute(spec,phase,checkpoint,code["commit"],prior,
+                execution=execution,released=provider)
+        except Exception as error:
+            dev._json_new(folder/f"{phase}.failed.json",dict(registration=registration,phase=phase,
+                                                          error=type(error).__name__))
+            raise
+        return dev._json_new(folder/f"{phase}.json",dict(observed,registration=registration,
+            checkpoint=dev._pin(checkpoint),raw_gt=False,query=False))
+
+
+@torch.no_grad()
+def audit(root, destination, proposal, release, code, scene, seed):
+    root,destination,scope,token = _scope(root,destination,proposal,release,code,scene,seed)
+    result = {}
+    with arithmetic(root,token["physical_uuid"]) as numeric:
+        for arm in ARMS:
+            provider = _provider(root,destination,proposal,release,code,scene,seed,arm,scope,token)
+            folder = provider.destination
+            path = dev._pin(folder/"registration.json")
+            spec = provider.contract(scope["classes"],seed,arm,1,code["commit"],numeric=numeric.numeric)
+            if json_pin(root,path) != spec:
+                raise ValueError("Published run registration differs")
+            phases = {}
+            for phase, n in (("prefix",scope["visit_period"]),("resume",scope["steps"]-scope["visit_period"]),("completed",0)):
+                phases[phase] = json_pin(root,dev._pin(folder/f"{phase}.json"))
+                entry = phases[phase]
+                if entry["phase"] != phase or entry["registration"] != path or entry["updates"] != n:
+                    raise ValueError("Independent audit found an incomplete interval")
+            state = packet(phases["completed"]["checkpoint"],root)
+            previous = packet(phases["resume"]["checkpoint"],root)
+            if not training._exact(state,previous):
+                raise ValueError("Completed WP08 re-entry differs from trained checkpoint")
+            run = training.Run(spec,code["commit"],execution=numeric,released=provider)
+            run.restore(state,scope["steps"])
+            endpoints = {}
+            for label,weights,index in (("last",state["model"],scope["steps"]),
+                    ("selected",state["selected"]["state"],state["selected"]["step"])):
+                run.model.load_state_dict(weights)
+                before = state_hash(run.model)
+                observed = run.evaluate(index,detailed=True)
+                expected = next(e for e in state["validation"] if e["step"] == index)
+                if before != state_hash(run.model) or observed["fused_nll"] != expected["fused_nll"]:
+                    raise ValueError("Independent WP08 endpoint changed predictions or model state")
+                heads = {}
+                for head in HEADS:
+                    matrix = np.sum([np.array(row["scores"][head]["point_confusion"],dtype=np.int64)
+                                     for row in observed["rows"]],axis=0)
+                    if matrix.sum(1).tolist() != [5]*scope["classes"]:
+                        raise ValueError("Independent frozen head does not preserve released denominator")
+                    heads[head] = dict(n=int(matrix.sum()),correct=int(matrix.trace()),
+                        per_class_correct=matrix.diagonal().tolist(),confusion=matrix.tolist())
+                endpoints[label]=dict(step=index,heads=heads)
+            result[arm] = dict(endpoints=endpoints,updates=scope["steps"],timing={
+                phase: row["timing"] for phase,row in phases.items()},reentry_updates=0)
+    return dev._json_new(destination/"wp08-independent-audit.json",dict(schema=PLAN,scope="released_development",
+        proposal=proposal, scene=scene, seed=seed, planned_updates=token["updates"], actual_updates=token["updates"],
+        audit_updates=0,raw_gt=False,query=False,fixed_validation="fixed_local_topology_live_values",arms=result))
+
+
+def summarize(root, proposal, audit_pins, output):
+    plan = json_pin(root,proposal)
+    if plan["schema"] != PLAN or plan["query"] or plan["actual_updates"]:
+        raise ValueError("Expected read-only WP08 paired proposal")
+    values = [json_pin(root,pin) for pin in audit_pins]
+    if (any(row["proposal"]!=proposal or row["scope"]!="released_development" or row["query"]
+            or row["raw_gt"] or row["audit_updates"] or set(row["arms"])!=set(ARMS) for row in values)
+            or len(values)!=len({(row["scene"],row["seed"]) for row in values})):
+        raise ValueError("Different or duplicate paired audits")
+    output = external_directory(output)
+    output.mkdir(parents=True,exist_ok=False)
+    with (output/"coverage.csv").open("x",encoding="utf-8",newline="") as stream:
+        writer=csv.writer(stream)
+        writer.writerow(("scene","role","blocks","released_points","receivers","matchable","empty","updates_per_arm"))
+        for scene,scope in plan["scopes"].items():
+            for role,entry in scope["roles"].items():
+                writer.writerow((scene,role,*(entry[k] for k in ("blocks","points","receivers","matchable","empty")),scope["steps"]))
+    with (output/"paired-devval.csv").open("x",encoding="utf-8",newline="") as stream:
+        writer=csv.writer(stream)
+        writer.writerow(("scene","seed","arm","endpoint","head","correct","n","focus_classes_within_protection"))
+        for row in values:
+            scene=row["scene"]
+            focus=plan["scopes"][scene]["focus_classes"]
+            for arm,evidence in row["arms"].items():
+                for label,endpoint in evidence["endpoints"].items():
+                    for head,score in endpoint["heads"].items():
+                        common=[row["arms"][k]["endpoints"][label]["heads"][head] for k in ("local","fixed") if k!=arm]
+                        guard=all(score["per_class_correct"][j-1]+1>=base["per_class_correct"][j-1]
+                                  for j in focus for base in common)
+                        writer.writerow((scene,row["seed"],arm,label,head,score["correct"],score["n"],guard))
+    return dev._json_new(output/"receipt.json",dict(schema=PLAN,planned_updates=plan["planned_updates"],
+        actual_updates=sum(v["actual_updates"] for v in values),paired_audits=len(values),
+        complete_three_seed_scene={s:{v["seed"] for v in values if v["scene"]==s}==set(SEEDS) for s in plan["scopes"]},
+        query=False,raw_gt=False, files={f.name:dev._pin(f)["sha256"] for f in sorted(output.glob("*.csv"))}))
+
+
+@torch.no_grad()
+def zero_audit(root, proposal, code, output):
+    """Exercise the released production forward and graph clock without an optimizer."""
+    root = external_directory(root)
+    plan = json_pin(root,proposal)
+    if plan["schema"] != PLAN or plan["code"] != {k:code[k] for k in ("commit","source_hash")} or plan["actual_updates"]:
+        raise ValueError("Foreign WP08 zero-update proposal")
+    result = {}
+    started = perf_counter()
+    for scene,scope in plan["scopes"].items():
+        for seed in SEEDS:
+            training_events = scope["pairs"][str(seed)]["training"]
+            per_tile = {}
+            for row in training_events:
+                per_tile[row["tile"]] = per_tile.get(row["tile"],0)+1
+                if str(row["tile"]) not in scope["tiles"]["devtrain"]:
+                    raise ValueError("Frozen exposure references a block outside the training role")
+            visits = sum(count*scope["tiles"]["devtrain"][str(tile)]["release"]["points"]
+                         for tile,count in per_tile.items())
+            if set(per_tile.values()) != {5} or visits != scope["pairs"][str(seed)]["point_visits"]:
+                raise ValueError("Independent per-model exposure count differs")
+        reference = None
+        rows = {}
+        for arm in ARMS:
+            provider = PairedRefreshProvider(root,proposal,scope,code,scene,64,arm)
+            model = provider.model_factory(provider.baseline(64),arm,64+7321)
+            before = state_hash(model)
+            training_events = scope["pairs"]["64"]["training"]
+            exposed = []
+            model.train()
+            for step in (1,scope["visit_period"]+1):
+                event = training_events[step-1]
+                observed,labels,points = provider.materialize("devtrain",event,code["commit"])
+                provider.validate_observation(None,observed,labels,points,event)
+                _, graph, _ = provider.registered_forward(model,observed,"devtrain",None)
+                changed = graph["live_support"]["refresh"]
+                wanted = step>1 and arm not in ("local","fixed")
+                if (changed is not None) != wanted or graph["live_support"]["stage2_nnz"]!=graph["a0_nnz"]:
+                    raise ValueError("Zero-update WP08 forward violated its matched refresh clock")
+                exposed.append(dict(step=step, receivers=graph["q_shape"][1], refresh=changed is not None,
+                                    candidate_rows=0 if changed is None else len(changed["plan"]["rows"])))
+            model.eval()
+
+            def materialize(event):
+                observed, labels, targets = provider.materialize("devval",event,code["commit"])
+                provider.validate_observation(None,observed,labels,targets,event)
+                return observed,labels,targets
+
+            def forward(actual, role, _):
+                output, graph, _ = provider.registered_forward(model,actual,role,None)
+                live=graph["live_support"]
+                if live["snapshot"]["step"] or live["snapshot"]["epoch"] or live["refresh"] is not None:
+                    raise ValueError("Frozen local validation attempted to change support")
+                return output, graph, None
+
+            evaluated = training.evaluate_validation(model,scope["validation"],0,materialize,forward,released=provider)
+            signatures = [row["heads"] for row in evaluated["rows"]]
+            if state_hash(model) != before or (reference is not None and signatures!=reference):
+                raise ValueError("Paired initial local validation changed weights or predictions across arms")
+            reference = signatures
+            rows[arm] = dict(forwards=2+len(evaluated["rows"]), validated_points=scope["roles"]["devval"]["points"],
+                              support_checks=exposed)
+        result[scene]=rows
+    return dev._json_new(external_directory(output),dict(schema=PLAN,scope="authorized_zero_optimizer_native",
+        proposal=proposal,scenes=result,actual_updates=0,query=False,raw_gt=False,wall_seconds=perf_counter()-started))

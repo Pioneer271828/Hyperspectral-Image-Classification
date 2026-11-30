@@ -186,7 +186,9 @@ class Run:
                 from transfer.native_paired_head import PairedHeadProvider
                 from transfer.native_external_paired import ExternalPairedProvider
                 from transfer.wp_paired_structure import StructuralProvider
-                if (type(released) not in (MatchedProvider, ProductionProvider, ExternalPairedProvider, StructuralProvider)
+                from transfer.native_live_pair import PairedRefreshProvider
+                if (type(released) not in (MatchedProvider, ProductionProvider, ExternalPairedProvider, StructuralProvider,
+                                           PairedRefreshProvider)
                         and (type(released) not in (*providers, PositiveProvider, EdgeProvider, PairedHeadProvider) or not released.is_synthetic)):
                     raise ValueError("Unknown released supervision provider")
         self._capacity = None
