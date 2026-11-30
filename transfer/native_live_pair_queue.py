@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import torch
 
-from evaluation.frozen_training_stages import file_pin, json_pin
+from evaluation.frozen_training_stages import file_pin, json_pin, pinned
 from research_runtime import external_directory
 from transfer import native_live_pair as design, native_live_pair_execution as run
 from transfer import registered_development as dev
@@ -20,7 +20,6 @@ from transfer.wp_paired_structure_run import write_once
 
 
 QUEUE = "wp08_seed_pair_queue_v2"
-SEED_ORDER = {"paviaU":64,"xuzhou":512,"whu-honghu":2048}
 
 
 def qualify(root, out, code, devices):
@@ -34,7 +33,7 @@ def qualify(root, out, code, devices):
     proposal=design.prepare(root,out/"proposal.json",code,fixture=out/"fixture")
     plan=json_pin(root,proposal)
     cases=[]
-    for i,(scene,seed) in enumerate(SEED_ORDER.items()):
+    for i,(scene,seed) in enumerate(fixture.SCENE_SEEDS.items()):
         uuid=devices[i] if i<2 else None
         destination=out/scene
         approve=dict(schema=design.ENGINEERING_RELEASE,decision="approved",proposal=proposal,
@@ -86,8 +85,12 @@ def worker(root, queue, code, key):
             saved=json_pin(root,pin)
             observation=json_pin(root,saved["audit"])
             if (saved["queue"]!=queue or saved["case"]!=key or saved["device"]!=token["physical_uuid"]
-                    or observation["actual_updates"]!=token["updates"] or observation["proposal"]!=data["proposal"]):
+                    or observation["actual_updates"]!=token["updates"] or observation["proposal"]!=data["proposal"]
+                    or set(observation["arms"])!=set(design.ARMS)):
                 raise ValueError("Accepted paired receipt differs")
+            for arm in observation["arms"].values():
+                for artifact in (arm["registration"],arm["completed"],*arm["lineage"]):
+                    pinned(root,artifact)
             return dict(status="accepted",updates=0,receipt=pin)
         total=0
         try:

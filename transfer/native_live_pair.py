@@ -89,7 +89,10 @@ def prepare(root, output, code, *, fixture=None):
     for name, (scale, classes, ntrain, nval, labeled, focus) in SCENES.items():
         bank, authority, intake = _open(root, name, fixture)
         if fixture is not None:
+            from transfer.native_live_pair_fixture import SCENE_SEEDS
+
             scale,ntrain,nval,labeled=16,2,1,2
+        seeds = SEEDS if fixture is None else (SCENE_SEEDS[name],)
         source = intake.baseline
         before = state_hash(source)
         source.backbone.adapter.cache_attention = False
@@ -129,7 +132,7 @@ def prepare(root, output, code, *, fixture=None):
             coverage[role] = dict(eligible, excluded=dict(excluded), blocks=len(rows), points=sum(total.values()))
         pairs = {}
         tiles = [row["id"] for row in train]
-        for seed in SEEDS:
+        for seed in seeds:
             schedule = _schedule(tiles,seed)
             visits = Counter(event["tile"] for event in schedule)
             exposures = Counter(label for row in train for _,label in row["samples"] for _ in range(visits[row["id"]]))
@@ -145,7 +148,7 @@ def prepare(root, output, code, *, fixture=None):
             engineering_fixture=None if fixture is None else str(fixture),
             roles=coverage, tiles=blocks, pairs=pairs, validation=[_event(row["id"]) for row in validation],
             clock=[i*labeled for i in range(PASSES+1)], local_inference="fixed_local_topology_live_values",
-            focus_classes=focus, planned_updates=PASSES*labeled*len(SEEDS)*len(ARMS),
+            focus_classes=focus, planned_updates=PASSES*labeled*len(seeds)*len(ARMS),
             preview_cpu_seconds_per_arm=cold, stage_costs="proposal uses zero-update CPU observations; backward and Adam excluded")
         bank.verify_authority(bank.pin)
         if state_hash(source) != before:
@@ -172,6 +175,8 @@ def approval(root, proposal_pin, release_pin, code, destination, scene, seed):
             or scene not in SCENES or seed not in SEEDS or plan["actual_updates"] or plan["query"] or plan["raw_gt"]):
         raise ValueError("Foreign WP08 real pairing proposal")
     spec = plan["scopes"][scene]
+    if str(seed) not in spec["pairs"]:
+        raise ValueError("The proposed seed does not belong to this scene")
     uuid = token.get("physical_uuid")
     if uuid is not None and (not isinstance(uuid,str) or UUID.fullmatch(uuid) is None):
         raise ValueError("Explicit physical pairing GPU required")

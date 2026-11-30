@@ -64,9 +64,9 @@ def stage(root, destination, proposal, release, code, scene, seed, arm, phase, *
             return dict(status="complete",updates=0,receipt=receipt)
         if first>=limit:
             return dict(status="complete",updates=0,cursor=first)
+        started=perf_counter()
         try:
             memory(execution,reset=True)
-            started=perf_counter()
             run=training.Run(spec,code["commit"],execution=execution,released=provider)
             if rows:
                 run.restore(journal.packet(root,rows[-1]["pin"])["training"],first)
@@ -102,7 +102,8 @@ def stage(root, destination, proposal, release, code, scene, seed, arm, phase, *
             saved=0 if last is None else last["step"]
             pin=dev._json_new(folder/f"oom-{index:04d}.json",dict(registration=registration,phase=phase,
                 kind="synthetic_injection" if inject_oom else "allocator",physical_uuid=uuid,telemetry=telemetry,
-                cursor=saved,checkpoint=None if last is None else last["pin"],uncommitted_state_discarded=True))
+                cursor=saved,checkpoint=None if last is None else last["pin"],uncommitted_state_discarded=True,
+                seconds_since_interval_start=perf_counter()-started))
             return dict(status="waiting_oom",updates=saved-first,cursor=saved,receipt=pin)
 
 
@@ -148,7 +149,8 @@ def audit(root, destination, proposal, release, code, scene, seed):
             result[arm] = dict(endpoints=endpoints,updates=scope["steps"],timing={
                 str(row["step"]): dict(**row["timing"],wall_seconds=row["wall_seconds"],
                     **{f"peak_{k}_bytes":v for k,v in row.get("cuda_peak",{}).items()}) for row in rows},
-                reentry_updates=0)
+                registration=path,lineage=[row["pin"] for row in rows],
+                completed=dev._pin(folder/"completed.json"),reentry_updates=0)
     engineering=scope["engineering_fixture"] is not None
     return write_once(root,destination/"wp08-independent-audit.json",dict(schema=PLAN,
         scope="synthetic_engineering" if engineering else "released_development",
@@ -247,7 +249,7 @@ def zero_audit(root, proposal, code, output):
     result = {}
     started = perf_counter()
     for scene,scope in plan["scopes"].items():
-        for seed in SEEDS:
+        for seed in map(int, scope["pairs"]):
             training_events = scope["pairs"][str(seed)]["training"]
             per_tile = {}
             for row in training_events:
@@ -259,12 +261,13 @@ def zero_audit(root, proposal, code, output):
             if set(per_tile.values()) != {5} or visits != scope["pairs"][str(seed)]["point_visits"]:
                 raise ValueError("Independent per-model exposure count differs")
         reference = None
+        probe_seed = min(map(int, scope["pairs"]))
         rows = {}
         for arm in ARMS:
-            provider = PairedRefreshProvider(root,proposal,scope,code,scene,64,arm)
-            model = provider.model_factory(provider.baseline(64),arm,64+7321)
+            provider = PairedRefreshProvider(root,proposal,scope,code,scene,probe_seed,arm)
+            model = provider.model_factory(provider.baseline(probe_seed),arm,probe_seed+7321)
             before = state_hash(model)
-            training_events = scope["pairs"]["64"]["training"]
+            training_events = scope["pairs"][str(probe_seed)]["training"]
             exposed = []
             model.train()
             for step in (1,scope["visit_period"]+1):

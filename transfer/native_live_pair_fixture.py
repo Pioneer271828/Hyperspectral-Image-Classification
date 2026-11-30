@@ -15,6 +15,7 @@ from transfer import development_bank as custody, registered_development as dev
 
 PROFILE = "wp08_pair_queue_synthetic_only_v2"
 COUNTS = {"paviaU":9, "xuzhou":9, "whu-honghu":22}
+SCENE_SEEDS = {"paviaU":64,"xuzhou":512,"whu-honghu":2048}
 
 
 def make(scene):
