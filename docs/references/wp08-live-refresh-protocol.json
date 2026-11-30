@@ -1,0 +1,10 @@
+{
+  "slot_contract": "docs/references/wp08-remote-slots-protocol.json",
+  "schedule": {"start_budget": 3, "end_budget": 3, "warmup": 3, "tighten_every": 7, "refresh_every": 6, "updates": 48},
+  "task": {"source_a": 15, "source_b": 7, "switch_after": 24, "seeds": [64, 512, 2048], "lr": 0.002,
+           "train_stream": 91403, "heldout_stream": 91427, "heldout_pairs": 12,
+           "validation_cursors": [0, 23, 24, 25, 27, 28, 34, 46, 48], "restore_cursors": [27, 28]},
+  "real": {"paviaU": [0, 2, 1200], "xuzhou": ["prefix", "selected", "terminal"],
+           "honghu": "No jointly qualified matched remote rows in the exact historical release used in the preceding WP08 task.",
+           "only_role": "devval", "query": false}
+}
