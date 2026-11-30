@@ -175,7 +175,7 @@ def run(source, output):
                             "steps": 500, "lr": 0.1, "l2": 0.0001, "scale_floor": 1e-12},
             "Unexpected historical probe protocol")
     metrics, per_class, paired = [], [], []
-    development, supports = {}, {}
+    development, supports, development_points = {}, {}, {}
     reference_errors, trajectory_errors = [], []
     independent_seconds = 0.0
     audited_decisions = 0
@@ -186,9 +186,12 @@ def run(source, output):
         scope = dict(scene=scene, support_seed=split, model_seed=seed)
         identity = {part: linear_probe.fingerprint([pack["row_ids"][part], labels[part]])
                     for part in ("train", "val")}
-        require(development.setdefault(scene, identity["val"]) == identity["val"] and
-                supports.setdefault((scene, split), identity["train"]) == identity["train"],
+        cohort = scene, split
+        require(development.setdefault(cohort, identity["val"]) == identity["val"] and
+                supports.setdefault(cohort, identity["train"]) == identity["train"],
                 "Ordered development or support cohort differs")
+        development_points.setdefault(cohort, dict(zip(pack["row_ids"]["val"].tolist(),
+                                                       labels["val"].tolist(), strict=True)))
         predictions = {}
         for layer in LAYERS:
             head = state["layers"][layer]
@@ -232,6 +235,14 @@ def run(source, output):
                                        **{"class": "all" if index < 0 else index + 1}, denominator=denominator,
                                        first_correct=int(before[mask].sum()), second_correct=int(after[mask].sum()),
                                        **counts))
+    development_overlap = {}
+    for scene in SCENES:
+        first, second = (development_points[scene, split] for split in SPLITS)
+        common = first.keys() & second.keys()
+        require(all(first[index] == second[index] for index in common), "Shared development label differs")
+        development_overlap[scene] = dict(first_rows=len(first), second_rows=len(second), shared_rows=len(common),
+                                          identical_order=development[scene, SPLITS[0]] ==
+                                          development[scene, SPLITS[1]])
     output.mkdir(parents=True)
     for name, rows in (("endpoints", metrics), ("classes", per_class), ("paired", paired),
                        ("seed_summary", seed_summary(paired))):
@@ -242,6 +253,7 @@ def run(source, output):
                    independently_checked_predictions=audited_decisions,
                    max_parameter_error=max(reference_errors), max_trajectory_nll_error=max(trajectory_errors),
                    backbone_forwards=0, backbone_updates=0, query_reads=0, raw_gt_reads=0,
+                   development_overlap=development_overlap,
                    independent_seconds=independent_seconds, total_seconds=perf_counter() - started)
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
