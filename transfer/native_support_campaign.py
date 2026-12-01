@@ -44,6 +44,12 @@ WP07 = {
 MAXIMUM_UPDATES = 6624
 SCORER_SEED = 7321
 RECOVERY_PREFIX = 7
+BUDGET_ARMS = {
+    "local": ("local", False, [[1, 0]]),
+    "fixed": ("fixed", False, [[1, 8]]),
+    "static_low": ("joint_remote", True, [[1, 2]]),
+    "tighten": ("joint_remote", True, [[1, 8], [3, 4], [5, 2]]),
+}
 
 
 class OriginalControl(CurriculumRun):
@@ -124,7 +130,11 @@ def stage_plan(case):
 
 
 def _live_policy(case, arm):
-    return dict(version=1, arm=arm, warmup=2, every=2, device=case["live_device"])
+    policy = dict(version=1, arm=arm, warmup=2, every=2, device=case["live_device"])
+    if case.get("slot_budget"):
+        mode, refresh, schedule = BUDGET_ARMS[arm]
+        policy.update(version=2, arm=mode, refresh=refresh, slot_schedule=schedule)
+    return policy
 
 
 def _live_trial(case):
@@ -198,9 +208,11 @@ def _arms(case):
             for arm in case["contracts"]}
 
 
-def register(root, code, *, live_device=None):
+def register(root, code, *, live_device=None, slot_budget=False):
     if live_device is not None:
-        return _register_live(root, code, live_device)
+        return _register_live(root, code, live_device, slot_budget)
+    if slot_budget:
+        raise ValueError("A slot-budget matrix requires an explicit live device")
     root = external_directory(root)
     root.mkdir(parents=True, exist_ok=False)
     cases = {}
@@ -244,12 +256,13 @@ def register(root, code, *, live_device=None):
         cpu_workers=1, maximum_updates=declared, prefix=RECOVERY_PREFIX, query_accesses=0, real_updates=0))
 
 
-def _register_live(root, code, device):
+def _register_live(root, code, device, slot_budget=False):
     verify_device(device)
     root = external_directory(root)
     root.mkdir(parents=True, exist_ok=False)
     cases = {}
     budget = 8
+    arms = BUDGET_ARMS if slot_budget else LIVE_ARMS
     for seed in SEEDS if device == "cpu" else SEEDS[:1]:
         key = f"wp08-live-nine8-{seed}"
         pins, baseline, scene, record = _fixture(root / "inputs" / key, 9, 8, seed, trusted=False)
@@ -263,11 +276,13 @@ def _register_live(root, code, device):
             torch_seed=15000+seed, support_seed=19000+seed, scorer_seed=SCORER_SEED, budget=budget,
             exposure=plan.to_dict(), bank=dev._pin(path), bank_hash=bank_digest(bank), live_device=device)
         data = baseline, scene, record, plan, bank
-        case["contracts"] = {arm: _factory(case, data, arm)[0]().contract_hash for arm in LIVE_ARMS}
+        if slot_budget:
+            case["slot_budget"] = True
+        case["contracts"] = {arm: _factory(case, data, arm)[0]().contract_hash for arm in arms}
         cases[key] = case
     return dev._json_new(root / "registration.json", dict(version=3, issue=ISSUE, scope="synthetic",
         code={k: code[k] for k in ("commit", "branch", "source_hash")}, cases=cases, device=device,
-        maximum_updates=2*budget*len(LIVE_ARMS)*len(cases), query_accesses=0, real_updates=0))
+        maximum_updates=2*budget*len(arms)*len(cases), query_accesses=0, real_updates=0))
 
 
 def pinned_producer(pin, expected_commit):
@@ -279,8 +294,11 @@ def pinned_producer(pin, expected_commit):
 
 def read_registration(pin, code):
     value = json.loads(dev._read(pin))
+    def arms(case):
+        return BUDGET_ARMS if case.get("slot_budget") is True else LIVE_ARMS
+
     expected = (MAXIMUM_UPDATES if value["version"] == 2 else
-                sum(2*r["budget"]*len(LIVE_ARMS) for r in value["cases"].values()))
+                sum(2*r["budget"]*len(arms(r)) for r in value["cases"].values()))
     if (value["version"] not in (2, 3) or value["scope"] != "synthetic" or value["maximum_updates"] != expected
             or value["code"] != {k: code[k] for k in ("commit", "branch", "source_hash")}):
         raise ValueError("Wrong frozen native campaign or source")
@@ -288,7 +306,8 @@ def read_registration(pin, code):
         device = value["device"]
         seeds = SEEDS if device == "cpu" else SEEDS[:1]
         if set(value["cases"]) != {f"wp08-live-nine8-{seed}" for seed in seeds} or any(
-                r["live_device"] != device or r["budget"] != 8 or set(r["contracts"]) != set(LIVE_ARMS)
+                r["live_device"] != device or r["budget"] != 8 or set(r["contracts"]) != set(arms(r))
+                or ("slot_budget" in r and r["slot_budget"] is not True)
                 for r in value["cases"].values()):
             raise ValueError("Invalid fixed matrix of live native pairs")
     return Path(pin["path"]).parent, value
@@ -384,7 +403,7 @@ def preflight(pin, code):
         rows[key] = dict(exposure=plan.require_eligible(), bank=case.get("bank_hash"),
                          source=state_hash(baseline), bands=scene.bands.fingerprint)
         if "live_device" in case:
-            audit_run = _factory(case, data, "joint_remote")[0]()
+            audit_run = _factory(case, data, "tighten" if case.get("slot_budget") else "joint_remote")[0]()
             rows[key]["train_support"] = {tile: dict(regions=s.n, matched=len(s.initial["rows"]),
                 excluded=s.initial["failures"]) for tile, s in audit_run.train.items()}
     return dev._json_new(root / "preflight.json", dict(registration=pin, maximum_updates=registration["maximum_updates"],

@@ -26,6 +26,7 @@ def main():
     registration = actions.add_parser("register")
     registration.add_argument("--root", required=True)
     registration.add_argument("--live-device", help="Opt into matched live refresh on cpu or an explicit GPU UUID")
+    registration.add_argument("--slot-budget", action="store_true", help="Register the four synthetic budget arms")
     qualify = actions.add_parser("pair-qualify")
     qualify.add_argument("--runs", required=True)
     qualify.add_argument("--out", required=True)
@@ -58,6 +59,7 @@ def main():
         if name == "live-real-probe":
             action.add_argument("--out", required=True)
             action.add_argument("--runs", required=True)
+            action.add_argument("--slot-budget", action="store_true", help="Audit real geometry at the registered budget stages")
             continue
         if name in ("real-probe", "supplement"):
             action.add_argument("--out", required=True)
@@ -115,7 +117,7 @@ def main():
                 scope = (args.runs,args.out,proposal,authority,code,args.scene,args.seed)
                 result = pair.stage(*scope,args.arm,args.phase) if args.action == "pair-stage" else pair.audit(*scope)
     elif args.action == "register":
-        result = campaign.register(args.root, code, live_device=args.live_device)
+        result = campaign.register(args.root, code, live_device=args.live_device, slot_budget=args.slot_budget)
     elif args.action == "preflight":
         result = campaign.preflight(pin(args.registration), code)
     elif args.action == "real-probe":
@@ -123,7 +125,7 @@ def main():
         result = probe(args.out, pin(args.prior_wp07), pin(args.prior_wp08), pin(args.curator), code)
     elif args.action == "live-real-probe":
         from transfer.native_live_preflight import preflight
-        result = preflight(args.out, args.runs, code)
+        result = preflight(args.out, args.runs, code, slot_budget=args.slot_budget)
     elif args.action == "supplement":
         from evaluation.wp12_native_support_evidence import adapt
         result = adapt(args.out, args.previous_tables, pin(args.registration), pin(args.freeze),

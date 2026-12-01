@@ -13,6 +13,7 @@ from transfer import registered_development as dev
 from transfer.development_block_probe import VIEWS
 from transfer.g3_training import state_hash
 from transfer.native_live_audit import candidates
+from transfer.native_support_campaign import BUDGET_ARMS
 from transfer.native_live_slots import ARMS, DISTANCES, NativeLiveSlots
 from transfer.native_released_preflight import open_bank
 from transfer.native_scale_observation import forward, from_bank
@@ -22,7 +23,7 @@ PAVIA_PUBLICATION = "54c87a5f5d4a84bc4d6e4055dbf8874f633874dce7a01d82d79a6648807
 
 
 @torch.no_grad()
-def preflight(out, runs, code):
+def preflight(out, runs, code, *, slot_budget=False):
     runs = external_directory(runs)
     publication = dict(path=str(runs / "wp02-paviau-bank-nov18.json"), sha256=PAVIA_PUBLICATION)
     started = perf_counter()
@@ -42,6 +43,7 @@ def preflight(out, runs, code):
             rows = bank.role_rows(role)
             counts = Counter(blocks=len(rows), labels=sum(len(row["samples"]) for row in rows))
             reasons = Counter()
+            budget_counts = {arm: Counter() for arm in BUDGET_ARMS}
             for ordinal, row in enumerate(rows):
                 actual, _ = from_bank(bank, role, row["id"], VIEWS["full"], 1, code["commit"])
                 parts = []
@@ -75,7 +77,24 @@ def preflight(out, runs, code):
                 reasons.update(misses)
                 if selector.step or selector.epoch:
                     raise ValueError("Observation preflight advanced a support schedule")
+                if slot_budget:
+                    for arm, (mode, refresh, schedule) in BUDGET_ARMS.items():
+                        active_policy = dict(policy, version=2, arm=mode, refresh=refresh, slot_schedule=schedule)
+                        probe = NativeLiveSlots(entry, active_policy, 19064, 8)
+                        for step in (1, 3, 5, 7):
+                            rendered, _ = probe.render(graph, descriptor, spectra, descriptor,
+                                                       step=step if role == "devtrain" else None)
+                            row_budget = probe.snapshot()["budget"]
+                            if row_budget["used"] > row_budget["cap"] or (
+                                    row_budget["used"] == 0 and not torch.equal(rendered.indices(), graph.indices())):
+                                raise ValueError("Released local fallback or slot bound differs")
+                            budget_counts[arm].update({f"cap_at_{step}": row_budget["cap"],
+                                                        f"used_at_{step}": row_budget["used"],
+                                                        f"empty_at_{step}": int(row_budget["used"] == 0)})
+
             roles[role] = dict(counts, excluded=dict(reasons))
+            if slot_budget:
+                roles[role]["zero_update_budget_projections"] = {k:dict(v) for k,v in budget_counts.items()}
         if state_hash(model) != state:
             raise ValueError("Zero-update preflight mutated the frozen model")
         scenes[name] = dict(roles=roles, graph_scale=scale, source_sha256=state,
@@ -87,4 +106,5 @@ def preflight(out, runs, code):
             no_match="preserve original neighborhood", validation="fixed local topology, same released roles",
             seeds=[64,512,2048], condition="fixed exposure clock only", uses_predictions_for_trigger=False,
             uses_labels_for_trigger=False, future_update_budget="requires authorization and an immutable exposure plan"),
+        **({"budget_arms": BUDGET_ARMS, "budget_probe_steps": [1, 3, 5, 7]} if slot_budget else {}),
         wall_seconds=perf_counter()-started))

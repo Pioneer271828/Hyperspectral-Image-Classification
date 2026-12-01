@@ -47,7 +47,54 @@ def candidates(selector, spectra, graph, epoch):
     return matched, dict(failures)
 
 
+def budget_history(packet, run):
+    states, totals, events = {}, Counter(), []
+    for tile, selector in run.train.items():
+        policy = selector.policy
+        rows = {} if selector.local else candidates(selector, selector.initial_spectra,
+                                                     selector.initial_graph, 0)[0]
+        if not selector.local and rows != selector.initial["rows"]:
+            raise ValueError("Independent initial schedule candidate replay differs")
+        states[tile] = (rows, 0, policy["slot_schedule"][0][1])
+    def chosen(selector, rows, cap):
+        mode = "joint_remote" if selector.policy["arm"] == "fixed" else selector.policy["arm"]
+        keys = sorted(rows, key=lambda row: (digest([selector.seed, selector.context["block"], row]), int(row)))
+        return {(int(key), rows[key]["drop"], rows[key]["added"][mode]) for key in keys[:cap]}
+
+    for history in packet["history"]:
+        tile = str(history["tile_id"])
+        selector = run.train[tile]
+        rows, epoch, old_cap = states[tile]
+        step = history["step"]
+        saved = history["support"]
+        change = saved["refresh"]
+        cap = next(value for start, value in reversed(selector.policy["slot_schedule"]) if start <= step)
+        prior = chosen(selector, rows, old_cap)
+        if change is not None:
+            rows, failures = candidates(selector, change["spectra"], change["graph"], change["epoch"])
+            if rows != change["plan"]["rows"] or failures != change["plan"]["failures"]:
+                raise ValueError("Independent scheduled refresh candidate replay differs")
+            epoch = change["epoch"]
+            totals["refreshes"] += 1
+        active = chosen(selector, rows, cap)
+        far = lambda edges: {(r, donor) for r, _, donor in edges}
+        local = lambda edges: {(r, drop) for r, drop, _ in edges}
+        transitions = dict(added=len(far(active)-far(prior)), withdrawn=len(far(prior)-far(active)),
+                           restored_local=len(local(prior)-local(active)))
+        budget = dict(cap=0 if selector.local else cap, used=len(active), eligible=len(rows), changes=transitions)
+        if budget != saved["snapshot"]["budget"] or epoch != saved["snapshot"]["epoch"]:
+            raise ValueError("Independent budget ledger differs")
+        states[tile] = (rows, epoch, cap)
+        totals.update(transitions)
+        totals.update(used=len(active), cap=budget["cap"], eligible=len(rows))
+        events.append(dict(step=step, epoch=epoch, refreshed=change is not None, **budget))
+        run._validate_history_extensions(history)
+    return dict(events=events, totals=dict(totals), verified_steps=len(packet["history"]))
+
+
 def audit_history(packet, run, arm):
+    if run.live["version"] == 2:
+        return budget_history(packet, run)
     counters, events = Counter(), []
     initial = {}
     for tile, selector in run.train.items():

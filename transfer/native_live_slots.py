@@ -16,12 +16,26 @@ DISTANCES = (2, 3, 5, 9)
 
 
 def validate_policy(policy, updates):
-    if (set(policy) != {"version", "arm", "warmup", "every", "device"} or policy["version"] != 1
+    fields = {"version", "arm", "warmup", "every", "device"}
+    version = policy.get("version")
+    if version == 2:
+        fields |= {"slot_schedule", "refresh"}
+    if (set(policy) != fields or type(version) is not int or version not in (1, 2)
             or policy["arm"] not in ARMS or type(policy["warmup"]) is not int
             or type(policy["every"]) is not int or not 0 <= policy["warmup"] < updates
             or policy["every"] <= 0 or not isinstance(policy["device"], str)
             or (policy["device"] != "cpu" and not policy["device"].startswith("GPU-"))):
         raise ValueError("Invalid registered native refresh policy")
+    if version == 2:
+        schedule = policy["slot_schedule"]
+        if (type(policy["refresh"]) is not bool or not isinstance(schedule, list) or not schedule
+                or any(not isinstance(event, list) or len(event) != 2
+                       or any(type(v) is not int for v in event) for event in schedule)
+                or schedule[0][0] != 1
+                or any(not 1 <= start <= updates or cap < 0 for start, cap in schedule)
+                or any(a[0] >= b[0] or a[1] < b[1] for a, b in zip(schedule, schedule[1:]))
+                or (policy["arm"] in ("local", "fixed") and policy["refresh"])):
+            raise ValueError("Invalid native remote slot schedule")
 
 
 def verify_device(binding):
@@ -55,10 +69,12 @@ class NativeLiveSlots:
         self.cost = {"refresh_seconds": 0.0, "render_seconds": 0.0}
         self.role = self.context["role"]
         self.local = self.role == "devval" or policy["arm"] == "local"
-        self.initial = None if self.local else self._plan(entry["spectra"], entry["graph_features"], 0)
+        self.initial_spectra, self.initial_graph = entry["spectra"], entry["graph_features"]
+        self.initial = None if self.local else self._plan(self.initial_spectra, self.initial_graph, 0)
         self.active = self.initial
         self.epoch, self.step = 0, 0
         self.last_stats = {}
+        self.budget_event = None
         self.base_indices = self.base.indices()
 
     def _plan(self, spectra, features, epoch):
@@ -78,28 +94,60 @@ class NativeLiveSlots:
     def _donors(self, plan, mode):
         return {} if plan is None else {key: row["added"][mode] for key, row in plan["rows"].items()}
 
-    def _selection(self, plan, epoch):
+    def slot_cap(self, step):
+        schedule = self.policy.get("slot_schedule")
+        if schedule is None:
+            return None
+        return next(cap for start, cap in reversed(schedule) if start <= max(step, 1))
+
+    def _selection(self, plan, epoch, step=None):
         if plan is None:
             return {}
         mode = self.policy["arm"] if epoch else "joint_remote"
-        return self._donors(plan, mode)
+        if self.policy["version"] == 2 and self.policy["arm"] != "fixed":
+            mode = self.policy["arm"]
+        donors = self._donors(plan, mode)
+        cap = self.slot_cap(self.step if step is None else step)
+        if cap is None:
+            return donors
+        ranked = sorted(donors, key=lambda row: (digest([self.seed, self.context["block"], row]), int(row)))
+        return {row: donors[row] for row in ranked[:cap]}
+
+    def _replacements(self, plan, epoch, step):
+        return {(int(row), plan["rows"][row]["drop"], sender)
+                for row, sender in self._selection(plan, epoch, step).items()}
+
+    def _refresh_due(self, step):
+        return (not self.local and self.policy.get("refresh", self.policy["arm"] != "fixed")
+                and self._epoch(step) > self.epoch)
 
     def _record(self, step, spectra, graph):
         epoch = self._epoch(step)
-        live = not self.local and self.policy["arm"] != "fixed" and epoch > self.epoch
+        budgeted = self.policy["version"] == 2
+        prior = self._replacements(self.active, self.epoch, self.step) if budgeted else set()
         change = None
-        if live:
+        if self._refresh_due(step):
             started = perf_counter()
             previous = self._selection(self.active, self.epoch)
             spectra, graph = (x.detach().to("cpu").contiguous() for x in (spectra, graph))
             plan = self._plan(spectra, graph, epoch)
-            current = self._selection(plan, epoch)
+            current = self._selection(plan, epoch, step)
             added = sorted((int(i), j) for i, j in current.items() if previous.get(i) != j)
             removed = sorted((int(i), j) for i, j in previous.items() if current.get(i) != j)
             change = dict(epoch=epoch, spectra=spectra.tolist(), graph=graph.tolist(), plan=plan,
                           added=added, withdrawn=removed, repeated=len(current)-len(added))
             self.active, self.epoch = plan, epoch
             self.cost["refresh_seconds"] += perf_counter() - started
+        if budgeted:
+            current = self._replacements(self.active, self.epoch, step)
+            # Each render starts from the native local indices. A released
+            # slot therefore gets its original local edge and live coefficient.
+            old_local = {(row, col) for row, col, _ in prior}
+            new_local = {(row, col) for row, col, _ in current}
+            old_far = {(row, col) for row, _, col in prior}
+            new_far = {(row, col) for row, _, col in current}
+            self.budget_event = dict(added=len(new_far-old_far), withdrawn=len(old_far-new_far),
+                                     restored_local=len(old_local-new_local))
         self.step = step
         return change
 
@@ -145,13 +193,19 @@ class NativeLiveSlots:
         return adjusted, change
 
     def snapshot(self):
-        return dict(step=self.step, epoch=self.epoch, active=None if self.active is None else self.active["plan_hash"],
-                    indices=tensor_hash(self._graph_indices("cpu")))
+        result = dict(step=self.step, epoch=self.epoch, active=None if self.active is None else self.active["plan_hash"],
+                      indices=tensor_hash(self._graph_indices("cpu")))
+        if self.policy["version"] == 2:
+            result["budget"] = dict(cap=0 if self.local else self.slot_cap(self.step),
+                used=len(self._selection(self.active, self.epoch)),
+                eligible=0 if self.active is None else len(self.active["rows"]),
+                changes=self.budget_event)
+        return result
 
     def replay(self, step, snapshot, change):
         if self.role != "devtrain" or not self.step < step <= self.updates:
             raise ValueError("Invalid registered live-support history visit")
-        expected = not self.local and self.policy["arm"] != "fixed" and self._epoch(step) > self.epoch
+        expected = self._refresh_due(step)
         if expected != (change is not None):
             raise ValueError("Refresh trigger differs from registered clock")
         proof = self._record(step, *(torch.tensor(change[k], dtype=torch.float32) for k in ("spectra", "graph"))) \
