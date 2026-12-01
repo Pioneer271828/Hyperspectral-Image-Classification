@@ -96,3 +96,25 @@ def test_long_range_signal_and_cut_path(seed):
             passed = torch.sparse.mm(wide,signal)[row,0]
             cut = torch.sparse.mm(local,signal)[row,0]
             assert float(passed.sign()) == target and float(cut) == 0.
+
+def test_same_two_slots_fixed_and_refreshed_with_live_coefficients():
+    entry = fixture()
+    fixed_policy = dict(policy(False),slot_schedule=[[1,2]])
+    fixed = NativeLiveSlots(entry,fixed_policy,512,8)
+    live = NativeLiveSlots(entry,dict(fixed_policy,refresh=True),512,8)
+    base = NativeLiveSlots(entry,dict(fixed_policy,slot_schedule=[[1,0]]),512,8)
+    new = torch.randn(entry["spectra"].shape,generator=torch.Generator().manual_seed(15))
+    original = entry["adjacency"]
+    parts = [s.render(original,new,new,new,step=3) for s in (fixed,live,base)]
+    assert parts[0][1] is None and parts[1][1] is not None
+    assert fixed.snapshot()["budget"]["used"] == live.snapshot()["budget"]["used"] == 2
+    assert fixed.snapshot()["indices"] != live.snapshot()["indices"]
+    reference = {(r,c):weight for (r,c),weight in zip(parts[2][0].indices().T.tolist(),
+                                                     parts[2][0].values().tolist(),strict=True)}
+    for selector,(graph,_) in zip((fixed,live),parts[:2],strict=True):
+        moves = {(r,sender):drop for r,drop,sender in selector._replacements(
+            selector.active,selector.epoch,selector.step)}
+        row_values = {(r,c):weight for (r,c),weight in zip(graph.indices().T.tolist(),
+                                                          graph.values().tolist(),strict=True)}
+        assert all(weight == reference[r,moves.get((r,c),c)] for (r,c),weight in row_values.items())
+        assert all((r,r) in row_values for r in range(selector.n))
