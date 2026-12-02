@@ -60,7 +60,7 @@ def _registration_plan(first, second, spec):
             selected.append(ix)
         a, b = (float(view.wavelengths_nm[index])
                 for view, index in zip((first, second), selected))
-        allowed = max(abs(a - wavelength), abs(b - wavelength), abs(a - b)) <= delta
+        allowed = bool(max(abs(a - wavelength), abs(b - wavelength), abs(a - b)) <= delta)
         result.append({"anchor_nm": float(wavelength), "columns": selected, "actual_nm": [a, b],
                        "sensor_difference_nm": abs(a - b), "within_tolerance": allowed})
     if any(len({row["columns"][side] for row in result}) != len(result) for side in (0, 1)):
@@ -97,7 +97,7 @@ def _axis_weights(source_count, target_count, source_offset, target_offset, sour
     return np.maximum(overlaps, 0) / target_step
 
 
-def _map_window(view, grid, columns, center_error_limit):
+def _map_window(view, grid, columns, center_error_limit, role_groups):
     """Map QA over exact cell intersections and carry original centre pixel IDs."""
     if view.crs != grid.crs:
         raise ValueError("Source CRS differs from the frozen metric grid; supply an audited projected crop")
@@ -127,6 +127,14 @@ def _map_window(view, grid, columns, center_error_limit):
     within_tolerance = center_error <= center_error_limit + 1e-7
     eligible = full_valid & present & within_tolerance
     ids = np.where(present, ids, -1)
+    crossing_ids = 0
+    if role_groups is not None:
+        hit_x, hit_y = (weights_x > 0).astype(float), (weights_y > 0).astype(float)
+        fit = (hit_y.T @ ((role_groups == 1) & eligible) @ hit_x) > 0
+        confirm = (hit_y.T @ ((role_groups == 2) & eligible) @ hit_x) > 0
+        fit_ids = view.native_ids[fit & (view.native_ids >= 0)]
+        confirm_ids = view.native_ids[confirm & (view.native_ids >= 0)]
+        crossing_ids = len(np.intersect1d(fit_ids, confirm_ids))
     rasters = []
     for index in columns:
         values = view.reflectance[index]
@@ -139,7 +147,8 @@ def _map_window(view, grid, columns, center_error_limit):
         rasters.append(weights_y @ safe @ weights_x.T)
     stats = {"geometry_cells": int(full_geometry.sum()), "qa_cells": int(full_valid.sum()),
              "aligned_cells": int(eligible.sum()), "source_resolution_m": [source.a, -source.e],
-             "max_native_center_error_px": float(center_error[eligible].max()) if eligible.any() else None}
+             "max_native_center_error_px": float(center_error[eligible].max()) if eligible.any() else None,
+             "shared_fit_confirm_native_ids": crossing_ids if role_groups is not None else None}
     return np.asarray(rasters), eligible, ids, stats
 
 
@@ -215,10 +224,11 @@ def _registration(reference, moving, valid_a, valid_b, options):
 
 def _spatial_roles(spec, shape):
     if spec is None:
-        return None
+        return None, None
     if not isinstance(spec, list) or not spec:
         raise ValueError("Spatial roles require predeclared disjoint index rectangles")
     units = np.zeros(shape, dtype=np.int64)
+    groups = np.zeros(shape, dtype=np.uint8)
     identities = set()
     for index, entry in enumerate(spec, 1):
         if set(entry) != {"unit", "role", "bounds"} or entry["role"] not in {"fit", "confirm", "geometry"}:
@@ -235,8 +245,9 @@ def _spatial_roles(spec, shape):
         if area.any():
             raise ValueError("Spatial role rectangles overlap")
         area[:] = index
+        groups[r0:r1, c0:c1] = {"fit": 1, "confirm": 2, "geometry": 0}[entry["role"]]
         identities.add(name)
-    return units
+    return units, groups
 
 
 def _eligible_centres(pair, ids_a, ids_b, side, units):
@@ -279,13 +290,18 @@ def assess_pair(first, second, spec, *, provider_quality):
     _registration_options(registration, grid.shape)
     plan = _registration_plan(first, second, registration)
     comparable = [row["columns"] for row in plan if row["within_tolerance"]]
-    a, qa, ids_a, stats_a = _map_window(first, grid, [col[0] for col in comparable], center_limit)
-    b, qb, ids_b, stats_b = _map_window(second, grid, [col[1] for col in comparable], center_limit)
+    units, role_groups = _spatial_roles(spec.get("roles"), grid.shape)
+    a, qa, ids_a, stats_a = _map_window(first, grid, [col[0] for col in comparable], center_limit, role_groups)
+    b, qb, ids_b, stats_b = _map_window(second, grid, [col[1] for col in comparable], center_limit, role_groups)
     result = (_registration(a, b, qa, qb, registration) if comparable
               else {"status": "no_comparable_registration_bands"})
-    units = _spatial_roles(spec.get("roles"), grid.shape)
     common = qa & qb
     complete, role_complete, centres = _eligible_centres(common, ids_a, ids_b, side, units)
+    role_counts = None
+    if role_groups is not None:
+        groups_kept = [int(role_groups[y, x]) for y, x, _, _ in centres]
+        role_counts = {"fit": groups_kept.count(1), "confirm": groups_kept.count(2),
+                       "geometry": groups_kept.count(0)}
     bands = [_band_support(first), _band_support(second)]
     shared_centres = [a["center_nm"] for a, b in zip(*bands) if a["usable"] and b["usable"]]
     gap = abs(first.acquired_utc - second.acquired_utc).total_seconds() / 86400
@@ -295,7 +311,10 @@ def assess_pair(first, second, spec, *, provider_quality):
         (gap > day_limit, "acquisition_gap_exceeded"),
         (result["status"] != "within_tolerance", "registration_unresolved_or_offset"),
         (len(shared_centres) != len(GRID_NM), "fixed_axis_incomplete"),
-        (units is None, "no_spatial_role_release"),
+        (role_counts is None, "no_spatial_role_release"),
+        (role_counts is not None and not (role_counts["fit"] and role_counts["confirm"]),
+         "fit_or_confirmation_role_has_no_complete_support"),
+        (any(stats["shared_fit_confirm_native_ids"] for stats in (stats_a, stats_b)), "cross_role_native_support"),
         (not centres, "no_complete_distinct_centres"),
     ):
         if failed:
@@ -310,6 +329,7 @@ def assess_pair(first, second, spec, *, provider_quality):
         "complete_windows_before_roles": int(complete.sum()),
         "role_local_windows_before_deduplication": int(role_complete.sum()),
         "distinct_native_center_pairs": len(centres),
+        "distinct_centres_by_role": role_counts,
         "diagnostic_role_units": len({int(units[y, x]) for y, x, _, _ in centres}) if units is not None else None,
         "footprint_sha256": hashlib.sha256(footprint.tobytes()).hexdigest(),
         "registration_and_input_prechecks": "blocked" if failures else "passed",

@@ -89,7 +89,8 @@ class IntakeTests(unittest.TestCase):
     def test_normal_entry_roles_and_reproducible_zero_label_receipt(self):
         args = [sys.executable, "-m", "research.paper2_neon_emit.geometry_cli",
                 "--manifest", str(self.manifest_path()), "--root", str(self.root)]
-        completed = subprocess.run(args, text=True, capture_output=True, check=True)
+        completed = subprocess.run(args, text=True, capture_output=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
         envelope = json.loads(completed.stdout)
         g = envelope["geometry"]
         self.assertEqual((envelope["label_reads"], envelope["query_reads"]), (0, 0))
@@ -100,6 +101,7 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(g["complete_windows_before_roles"], 18 * 18)
         self.assertEqual(g["role_local_windows_before_deduplication"], 18 * 12)
         self.assertEqual(g["distinct_native_center_pairs"], 18 * 12)
+        self.assertEqual(g["distinct_centres_by_role"], {"fit": 108, "confirm": 108, "geometry": 0})
         self.assertEqual(g["independent_confirmation_units"], 0)
         self.assertEqual(g, self.evaluate())
 
@@ -144,6 +146,17 @@ class IntakeTests(unittest.TestCase):
         self.assertLess(g["distinct_native_center_pairs"], 18 * 12)
         self.assertIn("acquisition_gap_exceeded", g["blockers"])
 
+    def test_source_ids_shared_across_role_footprints_block_admission(self):
+        ids = np.arange(576, dtype=np.int32).reshape(self.shape)
+        # Both centres still have unique values locally; copies at the parent
+        # edges expose one fit pixel inside a confirmation neighbourhood.
+        ids[11, 12] = ids[11, 11]
+        member = self.write("shared-role-id.tif", ids, missing=-1)
+        self.manifest["views"][1]["native_ids"] = {**member, "band": 1, "nodata": -1}
+        g = self.evaluate()
+        self.assertEqual(g["sensor_grids"][1]["shared_fit_confirm_native_ids"], 1)
+        self.assertIn("cross_role_native_support", g["blockers"])
+
     def test_nonfinite_and_overflow_values_cannot_pollute_registration(self):
         altered = self.field.copy()
         altered[0, 0] = np.nan
@@ -160,6 +173,10 @@ class IntakeTests(unittest.TestCase):
     def test_nodata_only_cannot_be_admitted_as_full_quality(self):
         self.manifest["quality_scope"] = "declared_nodata_only"
         self.assertIn("provider_quality_incomplete", self.evaluate()["blockers"])
+        self.manifest["quality_scope"] = "provider_quality"
+        self.manifest["views"][1]["required_quality_layers"] = ["declared_nodata"]
+        with self.assertRaisesRegex(ValueError, "explicit product quality layers"):
+            self.evaluate()
 
     def test_quality_planes_are_required_and_grid_bound(self):
         self.manifest["views"][1]["required_quality_layers"].append("defect")
@@ -200,6 +217,12 @@ class IntakeTests(unittest.TestCase):
     def test_shifted_frozen_affine_is_rejected(self):
         self.manifest["views"][1]["grid"]["transform"][2] += 0.04
         with self.assertRaisesRegex(ValueError, "affine"):
+            self.evaluate()
+
+    def test_geometry_consumes_no_reference_or_query_asset(self):
+        self.manifest["labels"] = "unopened-labels.tif"
+        self.manifest["views"][0]["quality"][0]["path"] = "unopened-quality.tif"
+        with self.assertRaisesRegex(ValueError, "geometry-only manifest"):
             self.evaluate()
 
 
