@@ -50,7 +50,8 @@ def publish(root, proposal, audit_pins, output, code, *, producer_commit=None):
     for pin in audit_pins:
         audit = json_pin(root,pin)
         key = f'{audit["scene"]}/{audit["seed"]}'
-        if key in checked or audit["proposal"] != proposal:
+        if (key in checked or audit["proposal"] != proposal or audit["schema"] != plan["schema"]
+                or audit["scope"] != plan["scope"]):
             raise ValueError("WP12 duplicate or foreign compact audit")
         identities = verify_scene(root,proposal,audit,producer,plan)
         arms = {}
@@ -94,7 +95,10 @@ def publish(root, proposal, audit_pins, output, code, *, producer_commit=None):
                               selected_step=state["selected"]["step"],final_checkpoint=rows[-1]["pin"]["sha256"])
         parent = next(iter(identities.values()))[0].parent
         accepted = parent/"accepted.json"
-        if accepted.is_file() and json_pin(root,file_pin(accepted))["audit"] != pin:
+        if not accepted.is_file():
+            raise ValueError("WP12 requires a completed queue acceptance receipt for detailed counts")
+        receipt = json_pin(root,file_pin(accepted))
+        if receipt["case"] != key or receipt["audit"] != pin or receipt["optimizer_updates"] != audit["actual_updates"]:
             raise ValueError("WP12 audit differs from the original accepted queue receipt")
         checked[key] = arms
 
