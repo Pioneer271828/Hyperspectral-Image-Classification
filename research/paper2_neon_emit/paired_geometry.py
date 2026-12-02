@@ -304,16 +304,17 @@ def assess_pair(first, second, spec, *, provider_quality):
                        "geometry": groups_kept.count(0)}
     bands = [_band_support(first), _band_support(second)]
     shared_centres = [a["center_nm"] for a, b in zip(*bands) if a["usable"] and b["usable"]]
-    gap = abs(first.acquired_utc - second.acquired_utc).total_seconds() / 86400
+    precise_time = all(view.receipt["acquisition_precision"] == "instant" for view in (first, second))
+    date_gap = abs((first.acquired_utc.date() - second.acquired_utc.date()).days)
+    gap = abs(first.acquired_utc - second.acquired_utc).total_seconds() / 86400 if precise_time else None
     failures = []
     for failed, name in (
         (not provider_quality, "provider_quality_incomplete"),
-        (gap > day_limit, "acquisition_gap_exceeded"),
+        ((gap if precise_time else date_gap) > day_limit, "acquisition_gap_exceeded"),
         (result["status"] != "within_tolerance", "registration_unresolved_or_offset"),
         (len(shared_centres) != len(GRID_NM), "fixed_axis_incomplete"),
         (role_counts is None, "no_spatial_role_release"),
-        (role_counts is not None and not (role_counts["fit"] and role_counts["confirm"]),
-         "fit_or_confirmation_role_has_no_complete_support"),
+        (role_counts is not None and not role_counts["confirm"], "no_complete_confirmation_centres"),
         (any(stats["shared_fit_confirm_native_ids"] for stats in (stats_a, stats_b)), "cross_role_native_support"),
         (not centres, "no_complete_distinct_centres"),
     ):
@@ -322,7 +323,9 @@ def assess_pair(first, second, spec, *, provider_quality):
     footprint = np.asarray(centres, dtype="<i8").reshape((-1, 4))
     return {
         "grid": {"crs": grid.crs.to_string(), "transform": list(grid.transform)[:6], "shape": list(grid.shape)},
-        "sensor_grids": [stats_a, stats_b], "acquisition_gap_days": gap, "maximum_day_gap": day_limit,
+        "sensor_grids": [stats_a, stats_b], "acquisition_gap_days": gap,
+        "acquisition_calendar_gap_days": date_gap, "acquisition_gap_basis": "instant" if precise_time else "day",
+        "maximum_day_gap": day_limit,
         "registration": {**result, "bands": plan, "applied_to_geometry": False},
         "fixed_axis_support": bands, "fixed_axis_common_centers_nm": shared_centres,
         "common_cells_before_registration": int(common.sum()),

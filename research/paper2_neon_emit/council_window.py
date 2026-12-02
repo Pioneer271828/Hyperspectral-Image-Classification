@@ -231,7 +231,7 @@ def write_window(scene, directory, readers):
 
     view = {
         "sensor": f"Headwall {scene.group}", "product": scene.product, "scene_id": scene.product,
-        "acquired_utc": DATE + "T00:00:00Z", "grid": {
+        "acquired_utc": DATE + "T00:00:00Z", "acquisition_precision": "day", "grid": {
             "crs": CRS, "transform": tuple(transform)[:6], "shape": [SIDE, SIDE],
         }, "window": [0, 0, SIDE, SIDE], "reflectance_unit": UNIT,
         "reflectance": [{

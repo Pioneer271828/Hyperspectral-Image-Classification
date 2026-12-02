@@ -336,6 +336,9 @@ def read_tiff_window(root, spec):
     if acquired.tzinfo is None or acquired.utcoffset() is None:
         raise ValueError("Acquisition time requires an explicit timezone")
     acquired = acquired.astimezone(timezone.utc)
+    time_precision = spec.get("acquisition_precision", "instant")
+    if time_precision not in {"day", "instant"}:
+        raise ValueError("Acquisition precision must be day or instant")
     if spec["reflectance_unit"] != "1":
         raise ValueError("Physical output unit must be fractional reflectance ('1')")
     grid = _Grid.from_spec(spec["grid"])
@@ -377,6 +380,7 @@ def read_tiff_window(root, spec):
         "product": product,
         "scene_id": scene_id,
         "acquired_utc": acquired.isoformat(),
+        "acquisition_precision": time_precision,
         "crs": grid.crs.to_string(),
         "source_shape": list(native_shape),
         "window": [row, col, height, width],

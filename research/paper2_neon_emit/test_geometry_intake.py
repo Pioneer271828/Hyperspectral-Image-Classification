@@ -157,6 +157,16 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(g["sensor_grids"][1]["shared_fit_confirm_native_ids"], 1)
         self.assertIn("cross_role_native_support", g["blockers"])
 
+    def test_day_precision_and_separate_source_site_are_supported(self):
+        self.manifest["views"][0]["acquisition_precision"] = "day"
+        self.manifest["comparison"]["roles"] = [
+            {"unit": "target", "role": "confirm", "bounds": [0, 0, 24, 24]}]
+        g = self.evaluate()
+        self.assertIsNone(g["acquisition_gap_days"])
+        self.assertEqual(g["acquisition_calendar_gap_days"], 0)
+        self.assertEqual(g["distinct_centres_by_role"]["confirm"], 324)
+        self.assertEqual(g["registration_and_input_prechecks"], "passed")
+
     def test_nonfinite_and_overflow_values_cannot_pollute_registration(self):
         altered = self.field.copy()
         altered[0, 0] = np.nan
