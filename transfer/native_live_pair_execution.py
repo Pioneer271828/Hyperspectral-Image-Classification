@@ -291,16 +291,14 @@ def zero_audit(root, proposal, code, output):
             exposed = []
             model.train()
             period = scope["visit_period"]
-            tested_steps = (1,period+1) if not budgeted else (
-                *range(1,period+1),*range(period+1,2*period+1),
-                *range(4*period+1,5*period+1))
+            tested_steps = (1,period+1) if not budgeted else range(1,scope["steps"]+1)
             for step in tested_steps:
                 event = training_events[step-1]
                 observed,labels,points = provider.materialize("devtrain",event,code["commit"])
                 provider.validate_observation(None,observed,labels,points,event)
                 _, graph, _ = provider.registered_forward(model,observed,"devtrain",None)
                 changed = graph["live_support"]["refresh"]
-                wanted = step>1 and arm not in ("local","fixed")
+                wanted = step>period and arm not in ("local","fixed")
                 if (changed is not None) != wanted or graph["live_support"]["stage2_nnz"]!=graph["a0_nnz"]:
                     raise ValueError("Zero-update WP08 forward violated its matched refresh clock")
                 evidence = dict(step=step, receivers=graph["q_shape"][1], refresh=changed is not None,
@@ -338,9 +336,13 @@ def zero_audit(root, proposal, code, output):
                           validated_points=scope["roles"]["devval"]["points"],support_checks=exposed)
             if budgeted:
                 projection = scope["pairs"][str(probe_seed)]["slot_exposures"][arm]
-                record.update(planned_slots=sum(x[0] for x in projection), projected_slots=sum(x[1] for x in projection),
+                used = sum(row["budget"]["used"] for row in exposed)
+                estimated = sum(x[1] for x in projection)
+                if used != estimated:
+                    raise ValueError("Observed zero-update slots differ from projection")
+                record.update(planned_slots=sum(x[0] for x in projection), projected_slots=estimated,
                               unavailable_blocks=scope["roles"]["devtrain"]["empty"],
-                              final_cap=projection[-1][0], slots_seen=sum(row["budget"]["used"] for row in exposed))
+                              final_cap=projection[-1][0], slots_seen=used)
             rows[arm] = record
         result[scene]=rows
     return dev._json_new(external_directory(output),dict(schema=plan["schema"],scope="authorized_zero_optimizer_native",
