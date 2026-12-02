@@ -33,6 +33,17 @@ PLAN = "wp08_native_live_released_pair_proposal_v2"
 RELEASE = "wp08_native_live_released_pair_authorization_v2"
 ENGINEERING_RELEASE = "wp08_native_live_pair_engineering_only_v2"
 FORMAT = "wp08_native_live_released_pair_checkpoint_v2"
+BUDGET_PLAN = "wp08_native_live_released_budget_proposal_v3"
+BUDGET_RELEASE = "wp08_native_live_released_budget_authorization_v3"
+BUDGET_ENGINEERING = "wp08_native_live_budget_engineering_only_v3"
+BUDGET_FORMAT = "wp08_native_live_released_budget_checkpoint_v3"
+BUDGET_ARMS = {
+    "local": ("local", False, (0, 0, 0, 0, 0)),
+    "fixed": ("fixed", False, (8, 8, 8, 8, 8)),
+    "static_low": ("joint_remote", True, (2, 2, 2, 2, 2)),
+    "tighten_a": ("joint_remote", True, (8, 6, 4, 2, 2)),
+    "tighten_b": ("joint_remote", True, (8, 5, 5, 2, 2)),
+}
 SEEDS = (64, 512, 2048)
 PASSES = 5
 SCENES = {
@@ -56,6 +67,33 @@ def _event(tile):
 
 def _policy(arm, visit_period):
     return dict(version=1, arm=arm, warmup=visit_period, every=visit_period, device="cpu")
+
+
+def registered_arms(plan):
+    if plan["schema"] == PLAN and plan["arms"] == list(ARMS):
+        return ARMS
+    if plan["schema"] == BUDGET_PLAN and plan["arms"] == list(BUDGET_ARMS):
+        return tuple(BUDGET_ARMS)
+    raise ValueError("Foreign WP08 proposal or arm roster")
+
+
+def budget_policies(period):
+    return {arm: dict(_policy(mode,period),version=2,refresh=refresh,
+                      slot_schedule=[[index*period+1,cap] for index,cap in enumerate(caps)])
+            for arm,(mode,refresh,caps) in BUDGET_ARMS.items()}
+
+
+def budget_exposure(schedule, tiles, policies):
+    result = {}
+    for arm, policy in policies.items():
+        clocks = policy["slot_schedule"]
+        rows = []
+        for event in schedule:
+            cap = next(value for start,value in reversed(clocks) if start <= event["step"])
+            eligible = 0 if arm == "local" else tiles[str(event["tile"])]["matchable"]
+            rows.append([cap,min(cap,eligible)])
+        result[arm] = rows
+    return result
 
 
 def _observation(bank, role, tile, producer):
@@ -83,8 +121,9 @@ def _schedule(tiles, seed):
 
 
 @torch.no_grad()
-def prepare(root, output, code, *, fixture=None):
+def prepare(root, output, code, *, fixture=None, slot_budget=False):
     root = external_directory(root)
+    arms = tuple(BUDGET_ARMS) if slot_budget else ARMS
     result = {}
     for name, (scale, classes, ntrain, nval, labeled, focus) in SCENES.items():
         bank, authority, intake = _open(root, name, fixture)
@@ -141,6 +180,9 @@ def prepare(root, output, code, *, fixture=None):
             pairs[str(seed)] = dict(training=schedule, unique_points=classes*5, point_visits=sum(exposures.values()),
                 per_class_visits=[25]*classes, exposure_sha256=digest(schedule),
                 source_state=state_hash(target_head_baseline(source,name,seed)))
+            if slot_budget:
+                policies = budget_policies(labeled)
+                pairs[str(seed)]["slot_exposures"] = budget_exposure(schedule,blocks["devtrain"],policies)
         cold = float(sum(costs["devtrain"])) * PASSES + float(sum(costs["devval"])) * (PASSES+1)
         result[name] = dict(graph_scale=scale, classes=classes, visit_period=labeled, steps=PASSES*labeled,
             source_sha256=before, bank=bank.pin, bank_publication=authority,
@@ -148,17 +190,21 @@ def prepare(root, output, code, *, fixture=None):
             engineering_fixture=None if fixture is None else str(fixture),
             roles=coverage, tiles=blocks, pairs=pairs, validation=[_event(row["id"]) for row in validation],
             clock=[i*labeled for i in range(PASSES+1)], local_inference="fixed_local_topology_live_values",
-            focus_classes=focus, planned_updates=PASSES*labeled*len(seeds)*len(ARMS),
+            focus_classes=focus, planned_updates=PASSES*labeled*len(seeds)*len(arms),
             preview_cpu_seconds_per_arm=cold, stage_costs="proposal uses zero-update CPU observations; backward and Adam excluded")
+        if slot_budget:
+            result[name]["budget_policies"] = budget_policies(labeled)
+            result[name]["slot_exposure_policy"] = "sum_of_per_visit_cap_and_matchable_directed_slots"
         bank.verify_authority(bank.pin)
         if state_hash(source) != before:
             raise ValueError("Preflight changed the authenticated source")
-    return dev._json_new(external_directory(output), dict(schema=PLAN, decision="proposal_only",
+    return dev._json_new(external_directory(output), dict(schema=BUDGET_PLAN if slot_budget else PLAN, decision="proposal_only",
         scope="released_development" if fixture is None else "synthetic_engineering",
-        code={k:code[k] for k in ("commit","source_hash")}, arms=list(ARMS), seeds=list(SEEDS), passes=PASSES,
+        code={k:code[k] for k in ("commit","source_hash")}, arms=list(arms), seeds=list(SEEDS), passes=PASSES,
         distances=list(DISTANCES), scopes=result, planned_updates=sum(r["planned_updates"] for r in result.values()),
         actual_updates=0, query=False, raw_gt=False, new_labels=0,
-        comparisons=["joint_remote/fixed","joint_remote/random_remote","spectral_remote/fixed"],
+        comparisons=(["tighten_a/static_low","tighten_b/static_low","tighten_a/tighten_b"] if slot_budget else
+                     ["joint_remote/fixed","joint_remote/random_remote","spectral_remote/fixed"]),
         protection=dict(primary="last_fused_correct", reported="selected_and_last_three_heads",
             minimum_release_support_per_class=5, maximum_focus_class_correct_loss_per_seed=1,
             focus_controls=["local","fixed"], inference_refresh_endpoint="inference_refresh_frozen_secondary_not_admitted")))
@@ -170,7 +216,9 @@ def approval(root, proposal_pin, release_pin, code, destination, scene, seed):
     if release_pin is None:
         raise ValueError("A separately issued WP08 real execution release is required")
     token = json_pin(root, release_pin)
-    if (plan["schema"] != PLAN or plan["decision"] != "proposal_only"
+    arms = registered_arms(plan)
+    budgeted = plan["schema"] == BUDGET_PLAN
+    if (plan["decision"] != "proposal_only"
             or plan["code"] != {k:code[k] for k in ("commit","source_hash")}
             or scene not in SCENES or seed not in SEEDS or plan["actual_updates"] or plan["query"] or plan["raw_gt"]):
         raise ValueError("Foreign WP08 real pairing proposal")
@@ -183,12 +231,21 @@ def approval(root, proposal_pin, release_pin, code, destination, scene, seed):
     engineering = plan["scope"]=="synthetic_engineering"
     if plan["scope"] not in ("synthetic_engineering","released_development") or engineering != bool(spec["engineering_fixture"]):
         raise ValueError("WP08 release scope differs")
-    expected = dict(schema=ENGINEERING_RELEASE if engineering else RELEASE, decision="approved", proposal=proposal_pin,
+    release_schema = ((BUDGET_ENGINEERING if engineering else BUDGET_RELEASE) if budgeted else
+                      (ENGINEERING_RELEASE if engineering else RELEASE))
+    expected = dict(schema=release_schema, decision="approved", proposal=proposal_pin,
         producer=code["commit"], source_hash=code["source_hash"], destination=str(destination),
-        scene=scene, seed=seed, arms=list(ARMS), updates=len(ARMS)*spec["steps"],
+        scene=scene, seed=seed, arms=list(arms), updates=len(arms)*spec["steps"],
         physical_uuid=uuid, protocol=CPU if uuid is None else CUDA_FP64_WEIGHT,
         training_route="durable_queue", resource_policy="physical_lock_and_telemetry", raw_gt_authorized=False,
         query_authorized=False)
+    if budgeted:
+        policies = budget_policies(spec["visit_period"])
+        pair = spec["pairs"][str(seed)]
+        exposure = budget_exposure(pair["training"],spec["tiles"]["devtrain"],policies)
+        if spec["budget_policies"] != policies or pair["slot_exposures"] != exposure:
+            raise ValueError("Registered budget clocks or predicted slot exposure differ")
+        expected["budget_sha256"] = digest([policies, exposure])
     if token != expected:
         raise ValueError("WP08 execution release does not bind source, complete pairing, budget and destination")
     return plan, token
@@ -201,7 +258,8 @@ class PairedRefreshProvider:
 
     def __init__(self, root, proposal, spec, code, scene, seed, arm, *,
                  approval_pin=None, token=None, destination=None):
-        if (arm not in ARMS or seed not in SEEDS or (approval_pin is None) != (token is None)
+        self.budgeted = "budget_policies" in spec
+        if (arm not in (BUDGET_ARMS if self.budgeted else ARMS) or seed not in SEEDS or (approval_pin is None) != (token is None)
                 or (token is None) != (destination is None)):
             raise ValueError("Explicit WP08 paired identity and authorization")
         self.root, self.scene, self.seed, self.arm = root, scene, seed, arm
@@ -248,7 +306,7 @@ class PairedRefreshProvider:
         self.bank.verify_authority(self.scope["bank"])
         source = self.baseline(seed)
         model = self.model_factory(source,arm,seed+7321)
-        return dict(format=FORMAT, producer=producer, classes=classes, seed=seed, arm=arm, factor=factor,
+        contract = dict(format=BUDGET_FORMAT if self.budgeted else FORMAT, producer=producer, classes=classes, seed=seed, arm=arm, factor=factor,
             supervision=MODE, objective=LOSS, training=self.scope["pairs"][str(seed)]["training"],
             validation=self.scope["validation"], steps=self.steps, prefix=self.epoch_size, events=self.scope["clock"],
             learning_rate=0.0001, module_seed=seed+7321, rng_seed=seed+15000, initialization=_initial(model,source),
@@ -257,6 +315,10 @@ class PairedRefreshProvider:
             proposal=self.proposal, release=self.approval_pin, route="durable_queue", destination=str(self.destination),
             registered_graph_scale=self.scope["graph_scale"], architecture=dict(backend="region_support"),
             frozen_stage_protocol=True)
+        if self.budgeted:
+            contract["slot_budget"] = deepcopy(self.scope["budget_policies"][arm])
+            contract["slot_exposures"] = deepcopy(self.scope["pairs"][str(seed)]["slot_exposures"][arm])
+        return contract
 
     def check_destination(self, path):
         path = Path(path)
@@ -294,7 +356,8 @@ class PairedRefreshProvider:
             if any(graph[name] != check[name] for name in ("grid","q","a0")):
                 raise ValueError("WP08 CPU anchor graph differs from preregistration")
             self.selectors[key] = NativeLiveSlots(_entry(graph,frame,actual,role,tile),
-                _policy(self.arm,self.epoch_size),19000+self.seed,self.steps)
+                self.scope["budget_policies"][self.arm] if self.budgeted else _policy(self.arm,self.epoch_size),
+                19000+self.seed,self.steps)
         return self.selectors[key]
 
     def registered_forward(self, model, actual, role, execution):
@@ -310,6 +373,11 @@ class PairedRefreshProvider:
         before = selector.cost.copy()
         output, graph, _, timing = forward_released_observation(model,actual,self.producer,role,
             graph_scale=self.scope["graph_scale"],selector=selector,training_step=step,execution=execution)
+        if self.budgeted and step is not None:
+            expected = self.scope["pairs"][str(self.seed)]["slot_exposures"][self.arm][step-1]
+            observed = graph["live_support"]["snapshot"]["budget"]
+            if [observed["cap"],observed["used"]] != expected:
+                raise ValueError("Live used slots differ from registered geometry or schedule")
         elapsed = selector.cost["refresh_seconds"]-before["refresh_seconds"]
         timing["regional"] = dict(anchor_graph_seconds=anchor_seconds,
             selection_seconds=elapsed, strict_search_seconds=0.0, sparse_build_seconds=0.0,
@@ -330,7 +398,17 @@ class PairedRefreshProvider:
                 raise ValueError("Saved WP08 training exposure or graph geometry differs")
             selector = self._selector(actual,"devtrain",row["tile"])
             support = graph["live_support"]
+            if self.budgeted and support["refresh"] is not None:
+                change = support["refresh"]
+                rows, failures = candidates(selector,change["spectra"],change["graph"],change["epoch"])
+                if rows != change["plan"]["rows"] or failures != change["plan"]["failures"]:
+                    raise ValueError("Independent WP08 live candidate accounting differs")
             selector.replay(row["step"],support["snapshot"],support["refresh"])
+            if self.budgeted:
+                projected = spec["slot_exposures"][row["step"]-1]
+                ledger = support["snapshot"]["budget"]
+                if [ledger["cap"],ledger["used"]] != projected:
+                    raise ValueError("Checkpoint support differs from its registered capacity or geometry")
             if support["a0_nnz"] != support["stage2_nnz"] or support["stage2_nnz"] != selector.base._nnz():
                 raise ValueError("Saved WP08 graph violates the fixed degree inventory")
         self.pending = None

@@ -12,6 +12,7 @@ from uuid import uuid4
 import torch
 
 from evaluation.frozen_training_stages import file_pin, json_pin, pinned
+from model.research_config import digest
 from research_runtime import external_directory
 from transfer import native_live_pair as design, native_live_pair_execution as run
 from transfer import registered_development as dev
@@ -20,9 +21,10 @@ from transfer.wp_paired_structure_run import write_once
 
 
 QUEUE = "wp08_seed_pair_queue_v2"
+BUDGET_QUEUE = "wp08_seed_budget_queue_v3"
 
 
-def qualify(root, out, code, devices):
+def qualify(root, out, code, devices, *, slot_budget=False):
     from transfer import native_live_pair_fixture as fixture
 
     root,out=map(external_directory,(root,out))
@@ -30,27 +32,35 @@ def qualify(root, out, code, devices):
         raise ValueError("Synthetic qualification requires two distinct physical devices")
     out.mkdir()
     fixture.init(out/"fixture")
-    proposal=design.prepare(root,out/"proposal.json",code,fixture=out/"fixture")
+    proposal=design.prepare(root,out/"proposal.json",code,fixture=out/"fixture",slot_budget=slot_budget)
     plan=json_pin(root,proposal)
+    arms = design.registered_arms(plan)
     cases=[]
     for i,(scene,seed) in enumerate(fixture.SCENE_SEEDS.items()):
         uuid=devices[i] if i<2 else None
         destination=out/scene
-        approve=dict(schema=design.ENGINEERING_RELEASE,decision="approved",proposal=proposal,
+        approve=dict(schema=design.BUDGET_ENGINEERING if slot_budget else design.ENGINEERING_RELEASE,decision="approved",proposal=proposal,
             producer=code["commit"],source_hash=code["source_hash"],destination=str(destination),scene=scene,seed=seed,
-            arms=list(design.ARMS),updates=len(design.ARMS)*plan["scopes"][scene]["steps"],physical_uuid=uuid,
+            arms=list(arms),updates=len(arms)*plan["scopes"][scene]["steps"],physical_uuid=uuid,
             protocol=CPU if uuid is None else CUDA_FP64_WEIGHT,training_route="durable_queue",
             resource_policy="physical_lock_and_telemetry",raw_gt_authorized=False,query_authorized=False)
+        if slot_budget:
+            spec = plan["scopes"][scene]
+            approve["budget_sha256"] = digest([spec["budget_policies"],spec["pairs"][str(seed)]["slot_exposures"]])
         pin=dev._json_new(out/f"scope-{scene}.json",approve)
         cases.append(dict(scene=scene,seed=seed,destination=str(destination),approval=pin))
-    return dev._json_new(out/"queue.json",dict(schema=QUEUE,proposal=proposal,cases=cases,oom_case="paviaU/64"))
+    return dev._json_new(out/"queue.json",dict(schema=BUDGET_QUEUE if slot_budget else QUEUE,proposal=proposal,cases=cases,oom_case="paviaU/64"))
 
 
 def load(root, queue, code):
     root=external_directory(root)
     data=json_pin(root,queue)
-    if set(data)!={"schema","proposal","cases","oom_case"} or data["schema"]!=QUEUE or not data["cases"]:
+    if set(data)!={"schema","proposal","cases","oom_case"} or data["schema"] not in (QUEUE,BUDGET_QUEUE) or not data["cases"]:
         raise ValueError("Invalid WP08 paired queue manifest")
+    plan = json_pin(root,data["proposal"])
+    design.registered_arms(plan)
+    if (data["schema"] == BUDGET_QUEUE) != (plan["schema"] == design.BUDGET_PLAN):
+        raise ValueError("WP08 queue schema differs from its proposal")
     ids,folders=set(),[]
     members={}
     scopes={}
@@ -86,7 +96,7 @@ def worker(root, queue, code, key):
             observation=json_pin(root,saved["audit"])
             if (saved["queue"]!=queue or saved["case"]!=key or saved["device"]!=token["physical_uuid"]
                     or observation["actual_updates"]!=token["updates"] or observation["proposal"]!=data["proposal"]
-                    or set(observation["arms"])!=set(design.ARMS)):
+                    or set(observation["arms"])!=set(token["arms"])):
                 raise ValueError("Accepted paired receipt differs")
             for arm in observation["arms"].values():
                 for artifact in (arm["registration"],arm["completed"],*arm["lineage"]):
@@ -94,9 +104,10 @@ def worker(root, queue, code, key):
             return dict(status="accepted",updates=0,receipt=pin)
         total=0
         try:
-            for arm in design.ARMS:
+            injected_arm = "tighten_b" if data["schema"] == BUDGET_QUEUE else "joint_remote"
+            for arm in token["arms"]:
                 for phase in ("prefix","resume","completed"):
-                    observed=run.stage(*pair,arm,phase,inject_oom=key==data["oom_case"] and arm=="joint_remote" and phase=="resume")
+                    observed=run.stage(*pair,arm,phase,inject_oom=key==data["oom_case"] and arm==injected_arm and phase=="resume")
                     total+=observed["updates"]
                     if observed["status"]!="complete":
                         return dict(observed,updates=total)

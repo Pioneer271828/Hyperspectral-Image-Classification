@@ -14,7 +14,7 @@ from scripts.run_native_released_points import arithmetic
 from transfer import native_long_run as journal, native_scale_training as training, registered_development as dev
 from transfer.g3_training import state_hash
 from transfer.native_coverage_queue import case_lock
-from transfer.native_live_pair import ARMS, HEADS, PLAN, SEEDS, PairedRefreshProvider, approval
+from transfer.native_live_pair import HEADS, PLAN, SEEDS, BUDGET_PLAN, PairedRefreshProvider, approval, registered_arms
 from transfer.p4_runtime_device import snapshot
 from transfer.wp_paired_structure_run import memory, write_once
 
@@ -113,7 +113,7 @@ def audit(root, destination, proposal, release, code, scene, seed):
     result = {}
     uuid=token["physical_uuid"]
     with arithmetic(root,uuid,telemetry_only=uuid is not None) as numeric:
-        for arm in ARMS:
+        for arm in token["arms"]:
             provider = _provider(root,destination,proposal,release,code,scene,seed,arm,scope,token)
             folder = provider.destination
             path = dev._pin(folder/"registration.json")
@@ -151,24 +151,38 @@ def audit(root, destination, proposal, release, code, scene, seed):
                     **{f"peak_{k}_bytes":v for k,v in row.get("cuda_peak",{}).items()}) for row in rows},
                 registration=path,lineage=[row["pin"] for row in rows],
                 completed=dev._pin(folder/"completed.json"),reentry_updates=0)
+            if "slot_budget" in spec:
+                budgets = [r["graph"]["live_support"]["snapshot"]["budget"] for r in state["history"]]
+                result[arm]["slot_budget"] = dict(policy_sha256=digest(spec["slot_budget"]),
+                    planned=sum(b["cap"] for b in budgets), actual=sum(b["used"] for b in budgets),
+                    final_cap=budgets[-1]["cap"], unavailable_visits=sum(b["eligible"]==0 for b in budgets),
+                    restored_local=sum(b["changes"]["restored_local"] for b in budgets))
     engineering=scope["engineering_fixture"] is not None
-    return write_once(root,destination/"wp08-independent-audit.json",dict(schema=PLAN,
+    budget_comparison = {}
+    if "budget_policies" in scope:
+        a,b = (result[x]["slot_budget"] for x in ("tighten_a","tighten_b"))
+        budget_comparison["tighten_a/tighten_b"] = dict(planned_match=a["planned"]==b["planned"],
+            actual_match=a["actual"]==b["actual"],final_match=a["final_cap"]==b["final_cap"])
+    return write_once(root,destination/"wp08-independent-audit.json",dict(
+        schema=BUDGET_PLAN if "budget_policies" in scope else PLAN,
         scope="synthetic_engineering" if engineering else "released_development",
         proposal=proposal, scene=scene, seed=seed, planned_updates=token["updates"], actual_updates=token["updates"],
         real_updates=0 if engineering else token["updates"],
-        audit_updates=0,raw_gt=False,query=False,fixed_validation="fixed_local_topology_live_values",arms=result))
+        audit_updates=0,raw_gt=False,query=False,fixed_validation="fixed_local_topology_live_values",arms=result,
+        **({"budget_comparison":budget_comparison} if budget_comparison else {})))
 
 
 def summarize(root, proposal, audit_pins, output):
     root = external_directory(root)
     plan = json_pin(root,proposal)
-    if plan["schema"] != PLAN or plan["query"] or plan["actual_updates"]:
+    arms = registered_arms(plan)
+    if plan["query"] or plan["actual_updates"]:
         raise ValueError("Expected read-only WP08 paired proposal")
     values = [json_pin(root,pin) for pin in audit_pins]
-    if (any(row["schema"]!=PLAN or row["proposal"]!=proposal or row["scope"]!=plan["scope"] or row["query"]
-            or row["raw_gt"] or row["audit_updates"] or set(row["arms"])!=set(ARMS)
+    if (any(row["schema"]!=plan["schema"] or row["proposal"]!=proposal or row["scope"]!=plan["scope"] or row["query"]
+            or row["raw_gt"] or row["audit_updates"] or set(row["arms"])!=set(arms)
             or row["scene"] not in plan["scopes"] or row["seed"] not in SEEDS
-            or row["actual_updates"] != plan["scopes"][row["scene"]]["steps"]*len(ARMS)
+            or row["actual_updates"] != plan["scopes"][row["scene"]]["steps"]*len(arms)
             or row["planned_updates"] != row["actual_updates"]
             or row["real_updates"] != (row["actual_updates"] if plan["scope"]=="released_development" else 0)
             for row in values)
@@ -216,7 +230,7 @@ def summarize(root, proposal, audit_pins, output):
     with (output/"paired-effects.csv").open("x",encoding="utf-8",newline="") as stream:
         writer=csv.writer(stream)
         writer.writerow(("scene","seed","comparison","endpoint","head","correct_delta","n",
-                         "minimum_focus_correct_delta"))
+                         "minimum_focus_correct_delta", *(("actual_slot_match", "final_cap_match") if plan["schema"]==BUDGET_PLAN else ())))
         for row in values:
             scene = row["scene"]
             focus = plan["scopes"][scene]["focus_classes"]
@@ -231,8 +245,12 @@ def summarize(root, proposal, audit_pins, output):
                         focus_delta = min(left["per_class_correct"][i-1]-right["per_class_correct"][i-1]
                                           for i in focus)
                         writer.writerow((scene,row["seed"],comparison,endpoint,head,left["correct"]-right["correct"],
-                                         left["n"],focus_delta))
-    return dev._json_new(output/"receipt.json",dict(schema=PLAN,scope=plan["scope"],planned_updates=plan["planned_updates"],
+                                         left["n"],focus_delta, *((row["arms"][candidate]["slot_budget"]["actual"] ==
+                                             row["arms"][control]["slot_budget"]["actual"],
+                                             row["arms"][candidate]["slot_budget"]["final_cap"] ==
+                                             row["arms"][control]["slot_budget"]["final_cap"])
+                                             if plan["schema"]==BUDGET_PLAN else ())))
+    return dev._json_new(output/"receipt.json",dict(schema=plan["schema"],scope=plan["scope"],planned_updates=plan["planned_updates"],
         actual_updates=sum(v["actual_updates"] for v in values),paired_audits=len(values),
         real_updates=sum(v["real_updates"] for v in values),
         complete_three_seed_scene={s:{v["seed"] for v in values if v["scene"]==s}==set(SEEDS) for s in plan["scopes"]},
@@ -244,7 +262,9 @@ def zero_audit(root, proposal, code, output):
     """Exercise the released production forward and graph clock without an optimizer."""
     root = external_directory(root)
     plan = json_pin(root,proposal)
-    if plan["schema"] != PLAN or plan["code"] != {k:code[k] for k in ("commit","source_hash")} or plan["actual_updates"]:
+    arms = registered_arms(plan)
+    budgeted = plan["schema"] == BUDGET_PLAN
+    if plan["code"] != {k:code[k] for k in ("commit","source_hash")} or plan["actual_updates"]:
         raise ValueError("Foreign WP08 zero-update proposal")
     result = {}
     started = perf_counter()
@@ -263,14 +283,18 @@ def zero_audit(root, proposal, code, output):
         reference = None
         probe_seed = min(map(int, scope["pairs"]))
         rows = {}
-        for arm in ARMS:
+        for arm in arms:
             provider = PairedRefreshProvider(root,proposal,scope,code,scene,probe_seed,arm)
             model = provider.model_factory(provider.baseline(probe_seed),arm,probe_seed+7321)
             before = state_hash(model)
             training_events = scope["pairs"][str(probe_seed)]["training"]
             exposed = []
             model.train()
-            for step in (1,scope["visit_period"]+1):
+            period = scope["visit_period"]
+            tested_steps = (1,period+1) if not budgeted else (
+                *range(1,period+1),*range(period+1,2*period+1),
+                *range(4*period+1,5*period+1))
+            for step in tested_steps:
                 event = training_events[step-1]
                 observed,labels,points = provider.materialize("devtrain",event,code["commit"])
                 provider.validate_observation(None,observed,labels,points,event)
@@ -279,8 +303,18 @@ def zero_audit(root, proposal, code, output):
                 wanted = step>1 and arm not in ("local","fixed")
                 if (changed is not None) != wanted or graph["live_support"]["stage2_nnz"]!=graph["a0_nnz"]:
                     raise ValueError("Zero-update WP08 forward violated its matched refresh clock")
-                exposed.append(dict(step=step, receivers=graph["q_shape"][1], refresh=changed is not None,
-                                    candidate_rows=0 if changed is None else len(changed["plan"]["rows"])))
+                evidence = dict(step=step, receivers=graph["q_shape"][1], refresh=changed is not None,
+                                candidate_rows=0 if changed is None else len(changed["plan"]["rows"]))
+                if budgeted:
+                    budget = graph["live_support"]["snapshot"]["budget"]
+                    evidence["budget"] = budget
+                    if changed is not None:
+                        from transfer.native_live_audit import candidates
+                        selector = provider.selectors["devtrain",event["tile"]]
+                        rows2, misses = candidates(selector,changed["spectra"],changed["graph"],changed["epoch"])
+                        if rows2 != changed["plan"]["rows"] or misses != changed["plan"]["failures"]:
+                            raise ValueError("Independent projected candidate selection differs")
+                exposed.append(evidence)
             model.eval()
 
             def materialize(event):
@@ -300,8 +334,14 @@ def zero_audit(root, proposal, code, output):
             if state_hash(model) != before or (reference is not None and signatures!=reference):
                 raise ValueError("Paired initial local validation changed weights or predictions across arms")
             reference = signatures
-            rows[arm] = dict(forwards=2+len(evaluated["rows"]), validated_points=scope["roles"]["devval"]["points"],
-                              support_checks=exposed)
+            record = dict(forwards=len(tested_steps)+len(evaluated["rows"]),
+                          validated_points=scope["roles"]["devval"]["points"],support_checks=exposed)
+            if budgeted:
+                projection = scope["pairs"][str(probe_seed)]["slot_exposures"][arm]
+                record.update(planned_slots=sum(x[0] for x in projection), projected_slots=sum(x[1] for x in projection),
+                              unavailable_blocks=scope["roles"]["devtrain"]["empty"],
+                              final_cap=projection[-1][0], slots_seen=sum(row["budget"]["used"] for row in exposed))
+            rows[arm] = record
         result[scene]=rows
-    return dev._json_new(external_directory(output),dict(schema=PLAN,scope="authorized_zero_optimizer_native",
+    return dev._json_new(external_directory(output),dict(schema=plan["schema"],scope="authorized_zero_optimizer_native",
         proposal=proposal,scenes=result,actual_updates=0,query=False,raw_gt=False,wall_seconds=perf_counter()-started))
