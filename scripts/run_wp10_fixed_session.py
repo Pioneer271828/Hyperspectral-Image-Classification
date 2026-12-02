@@ -120,8 +120,16 @@ class QualifiedProducer:
                 or receipt["selected_weight_sha256"] != self.rule["weights"][receipt["executed"]]
                 or receipt["partition"] != "native" or receipt["arithmetic"]["physical_uuid"] != self.rule["gpu"]):
             raise ValueError("The producer left the fixed deployment contract")
-        if (receipt["counts"]["full_calls"] != 5 or receipt["counts"]["graph_builds"] != 5
-                or receipt["counts"]["light_calls"] or receipt["counts"]["graph_reuses"]
+        cache = receipt.get("resident", {}).get("graph_cache")
+        graph_counts = receipt["counts"]["graph_builds"], receipt["counts"]["graph_reuses"]
+        allowed = {(5, 0)}
+        if cache is not None:
+            if (cache["policy"] != "bounded-frozen" or cache["tiles"] != 5 or cache["capacity"] != 5
+                    or receipt.get("fallback_kind") is not None or cache["tensor_bytes"] <= 0):
+                raise ValueError("Invalid frozen graph cache receipt")
+            allowed.add((0, 5))
+        if (receipt["counts"]["full_calls"] != 5 or graph_counts not in allowed
+                or receipt["counts"]["light_calls"]
                 or any(receipt[key] for key in ("calibration_updates", "optimizer_updates", "query_reads", "label_reads"))
                 or heads != self.anchors[selected]):
             raise ValueError("Unqualified or changed output cannot be published")
@@ -132,6 +140,15 @@ class QualifiedProducer:
 
 def publish_scan(producer, arm, out, seq, *, verify=None):
     """Expose one complete five-tile result after the original guard and replay."""
+    try:
+        return _publish_scan(producer, arm, out, seq, verify=verify)
+    except Exception:
+        if hasattr(producer, "invalidate"):
+            producer.invalidate()
+        raise
+
+
+def _publish_scan(producer, arm, out, seq, *, verify):
     started = perf_counter_ns()
     final = out / f"scan-{seq:06}"
     if final.exists() or final.is_symlink():
@@ -155,6 +172,8 @@ def publish_scan(producer, arm, out, seq, *, verify=None):
 
 
 def main():
+    from wp10_frozen_graph_cache import GRAPH_POLICIES
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--producer", type=Path, required=True)
@@ -164,11 +183,14 @@ def main():
     parser.add_argument("--arm", choices=("budget-fp32", "reference", "optimized", "qat-both", "ternary"),
                         default="budget-fp32")
     parser.add_argument("--session-mode", choices=("per-scan", "resident"), default="per-scan")
+    parser.add_argument("--graph-cache", choices=GRAPH_POLICIES, default="rebuild")
     parser.add_argument("--lease-fd", type=int, help="Inherited shared lease descriptor for a coordinated scan")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.session_mode == "per-scan" and args.arm in ("qat-both", "ternary"):
         parser.error("Use the explicit resident mode to request an unqualified precision")
+    if args.graph_cache != "rebuild" and (args.session_mode != "resident" or args.arm in ("qat-both", "ternary")):
+        parser.error("Frozen graph replay requires an explicit qualified resident arm")
     started = perf_counter_ns()
     verify_checkout(ROOT, args.expected_commit)
     source, capsule, out = args.producer.resolve(strict=True), args.capsule.resolve(strict=True), args.out.resolve()
@@ -181,7 +203,7 @@ def main():
     runner = producer
     if args.session_mode == "resident":
         from wp10_resident_precision import ResidentPrecision
-        runner = ResidentPrecision(producer, args.arm)
+        runner = ResidentPrecision(producer, args.arm, graph_cache=args.graph_cache)
 
     def verify_transaction_source():
         verify_checkout(ROOT, args.expected_commit)
@@ -192,7 +214,7 @@ def main():
         out.mkdir(mode=0o700)
         emit(dict(event="ready", commit=args.expected_commit, producer=producer.code["commit"], arm=args.arm,
                   startup_ms=elapsed(started), observations_sha256=rule["observations_sha256"], gpu=rule["gpu"],
-                  session_mode=args.session_mode))
+                  session_mode=args.session_mode, graph_cache=args.graph_cache))
         for line in sys.stdin:
             seq = accept(line, count)
             emit(dict(event="scan", **publish_scan(runner, args.arm, out, seq, verify=verify_transaction_source)))

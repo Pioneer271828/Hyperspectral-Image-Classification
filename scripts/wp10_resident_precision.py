@@ -12,6 +12,8 @@ import resource
 from threading import Lock
 from time import perf_counter_ns
 
+from wp10_frozen_graph_cache import GRAPH_POLICIES, run_with_frozen_graphs
+
 
 FP32 = "fp32"
 INT8 = "qat-first"
@@ -54,9 +56,11 @@ class ResidentModel:
 class ResidentPrecision:
     """Exactly one fixed precision configuration with private resident models."""
 
-    def __init__(self, producer, arm):
+    def __init__(self, producer, arm, *, graph_cache="rebuild"):
         if arm not in ("budget-fp32", *VARIANTS, *UNQUALIFIED):
             raise ValueError("Unknown fixed precision arm")
+        if graph_cache not in GRAPH_POLICIES or (graph_cache != "rebuild" and arm in UNQUALIFIED):
+            raise ValueError("Frozen graph replay requires an explicit qualified resident arm")
         self.producer = producer
         self.d = producer.deployment
         self.torch = producer.torch
@@ -64,6 +68,7 @@ class ResidentPrecision:
         self.request = INT8 if arm in VARIANTS else (arm if arm in UNQUALIFIED else FP32)
         self.proof = producer.proofs.get(arm)
         self.gpu = producer.rule["gpu"]
+        self.graph_cache = graph_cache
         self._loaded = {}
         self._lock = Lock()
 
@@ -161,7 +166,8 @@ class ResidentPrecision:
                                  cuda_variant=self.arm if arm == INT8 else "reference")
         construction = d.clock_ms(started)
         placement = perf_counter_ns()
-        runtime = d.Runtime(device=device, full=model, partition="native", graph_policy="rebuild")
+        graph_policy = "reuse_frozen" if self.graph_cache == "bounded-frozen" and arm == self.request else "rebuild"
+        runtime = d.Runtime(device=device, full=model, partition="native", graph_policy=graph_policy)
         runtime.sync()
         loads.append(dict(arm=arm, construction_ms=construction, device_bind_ms=d.clock_ms(placement),
                           total_ms=d.clock_ms(started)))
@@ -173,12 +179,27 @@ class ResidentPrecision:
         self._loaded[arm] = result
         return result
 
-    def _attempt(self, plan, arm, requests, numeric, times, loads, hits):
+    def _attempt(self, plan, arm, requests, numeric, times, loads, hits, *, request_scope=None):
         model = self._model(plan, arm, numeric["device"], times, loads, hits)
         layer = model.pointwise if arm == INT8 and self.arm == "optimized" else None
-        result = self.d.run_precision_scan(model.runtime, requests, layer)
+        cache = None
+        if model.runtime.graph_policy == "reuse_frozen":
+            cuda = self.torch.backends.cuda.matmul
+            cudnn = self.torch.backends.cudnn
+            scope = self._digest([request_scope, model.signature, model.graph, model.runtime.identity, arm,
+                                  model.package["weights"]["sha256"], numeric, str(model.runtime.device),
+                                  cuda.allow_tf32, cudnn.allow_tf32, cudnn.benchmark, cudnn.deterministic])
+            result, cache = run_with_frozen_graphs(
+                model.runtime, scope, requests, lambda: self.d.run_precision_scan(model.runtime, requests, layer),
+                self.producer.tensor_hash, self._digest, self.d.clock_ms, times)
+        else:
+            result = self.d.run_precision_scan(model.runtime, requests, layer)
         self._authenticate_model(model, times)
-        return model, result
+        return model, result, cache
+
+    def invalidate(self):
+        with self._lock:
+            self._loaded.clear()
 
     def run(self, destination, arm):
         """Stage a complete response for the existing atomic directory publisher."""
@@ -200,7 +221,7 @@ class ResidentPrecision:
             raise ValueError("Source plan must be a regular capsule file")
         plan, host_requests = self._fresh_requests()
         identities = [r.identity for r in host_requests]
-        times = dict(request_auth_ms=d.clock_ms(start), model_guard_ms=0.)
+        times = dict(request_auth_ms=d.clock_ms(start), model_guard_ms=0., graph_cache_validate_ms=0.)
         loads, hits = [], []
         kernels = Counter()
         failed, abandoned = None, None
@@ -217,11 +238,14 @@ class ResidentPrecision:
             selected, reason, qualification = self._qualification(plan, numeric)
             times["qualification_ms"] = d.clock_ms(stage)
             fallback_kind = "qualification" if reason in DOWNGRADES else None
+            request_scope = [self.producer.rule["plan_sha256"], plan["resident_inputs"]["sha256"],
+                             plan["kind"], "frozen_xuzhou_image_only", identities, qualification]
 
             if selected == INT8:
                 attempt_started = perf_counter_ns()
                 try:
-                    frozen, result = self._attempt(plan, selected, requests, numeric, times, loads, hits)
+                    frozen, result, graph_cache = self._attempt(
+                        plan, selected, requests, numeric, times, loads, hits, request_scope=request_scope)
                 except d.RouteFailure as error:
                     if not isinstance(error.__cause__, d.CudaPointwiseExecutionError):
                         raise
@@ -239,7 +263,8 @@ class ResidentPrecision:
             if selected == FP32:
                 if fallback_kind is not None:
                     self._loaded.pop(INT8, None)
-                frozen, result = self._attempt(plan, FP32, requests, numeric, times, loads, hits)
+                frozen, result, graph_cache = self._attempt(
+                    plan, FP32, requests, numeric, times, loads, hits, request_scope=request_scope)
             stage = perf_counter_ns()
             predictions = [tuple(value.detach().cpu() for value in row) for row in result.pop("predictions")]
             times["output_transfer_ms"] = d.clock_ms(stage)
@@ -277,6 +302,7 @@ class ResidentPrecision:
         receipt["resident"] = dict(model_loads=loads, cache_hits=hits, stages_ms=times,
                                    request_identity_sha256=self._digest(identities),
                                    resident_state_sha256=frozen.signature, graph_recipe_sha256=frozen.graph,
-                                   graph_identity_sha256=self._digest([frozen.signature, frozen.graph, identities]))
+                                   graph_identity_sha256=self._digest([frozen.signature, frozen.graph, identities]),
+                                   graph_cache=graph_cache)
         d.write_json(destination/"receipt.json", receipt)
         return self.producer.check_scan(destination, self.arm, self.request, self.proof, (*DOWNGRADES, FAULT))
