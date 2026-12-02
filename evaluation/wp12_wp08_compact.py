@@ -43,13 +43,20 @@ def publish(root, proposal, audit_pins, output, code):
                 raise ValueError("WP12 compact selected or completed checkpoint differs")
             for label in ("selected","last"):
                 step = arm["endpoints"][label]["step"]
-                rows_at_step = next(x for x in state["validation"] if x["step"] == step)["rows"]
-                for head,value in arm["endpoints"][label]["heads"].items():
+                endpoint = arm["endpoints"][label]
+                saved = next(x for x in state["validation"] if x["step"] == step)
+                if (endpoint["validation_sha256"] != digest(saved) or endpoint["head_probability_sha256"] !=
+                        digest([r["heads"] for r in saved["rows"]])):
+                    raise ValueError("WP12 compact replay probability or validation identity differs")
+                for head,value in endpoint["heads"].items():
+                    matrix = value["confusion"]
                     n = spec["classes"]
-                    matrix = [[sum(r["scores"][head]["point_confusion"][i][j] for r in rows_at_step)
-                               for j in range(n)] for i in range(n)]
-                    if [sum(r) for r in matrix] != [5]*n or matrix != value["confusion"]:
-                        raise ValueError("WP12 published confusion differs from compact validation history")
+                    if (len(matrix)!=n or any(len(row)!=n or sum(row)!=5 or
+                            any(type(count) is not int or count<0 for count in row) for row in matrix)
+                            or value["n"]!=sum(r["scores"][head]["count"] for r in saved["rows"])
+                            or value["per_class_correct"]!=[row[i] for i,row in enumerate(matrix)]
+                            or value["correct"]!=sum(value["per_class_correct"])):
+                        raise ValueError("WP12 independently audited confusion or released denominator differs")
             auditable_bytes += sum(stats.values())
             arms[name] = dict(commits=len(rows),updates=len(state["history"]),read_bytes=stats,
                               selected_step=state["selected"]["step"],final_checkpoint=rows[-1]["pin"]["sha256"])

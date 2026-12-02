@@ -155,6 +155,8 @@ def audit(root, destination, proposal, release, code, scene, seed):
                 expected = next(e for e in state["validation"] if e["step"] == index)
                 if before != state_hash(run.model) or observed["fused_nll"] != expected["fused_nll"]:
                     raise ValueError("Independent WP08 endpoint changed predictions or model state")
+                if storage is compact and [r["heads"] for r in observed["rows"]] != [r["heads"] for r in expected["rows"]]:
+                    raise ValueError("Independent compact three-head probability digests differ")
                 heads = {}
                 for head in HEADS:
                     matrix = np.sum([np.array(row["scores"][head]["point_confusion"],dtype=np.int64)
@@ -164,6 +166,9 @@ def audit(root, destination, proposal, release, code, scene, seed):
                     heads[head] = dict(n=int(matrix.sum()),correct=int(matrix.trace()),
                         per_class_correct=matrix.diagonal().tolist(),confusion=matrix.tolist())
                 endpoints[label]=dict(step=index,heads=heads)
+                if storage is compact:
+                    endpoints[label]["validation_sha256"] = digest(expected)
+                    endpoints[label]["head_probability_sha256"] = digest([r["heads"] for r in observed["rows"]])
             result[arm] = dict(endpoints=endpoints,updates=scope["steps"],timing={
                 str(row["step"]): dict(**row["timing"],wall_seconds=row["wall_seconds"],
                     **{f"peak_{k}_bytes":v for k,v in row.get("cuda_peak",{}).items()}) for row in rows},
