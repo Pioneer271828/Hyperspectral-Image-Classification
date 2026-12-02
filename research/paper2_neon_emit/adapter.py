@@ -7,7 +7,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "paper_c_real_baselines"))
 from features import transform
 from metrics import measures
-from models import centroid, predict
+from models import centroid, predict, sigmoid
 
 GRID_NM = np.arange(450., 1001., 25.)
 BANDS = {"NEON": 426, "EMIT": 285}

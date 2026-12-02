@@ -290,12 +290,21 @@ class FrozenPairTests(unittest.TestCase):
         with self.forbid("confirmed.json"):
             with self.assertRaisesRegex(ValueError, "custody scope"):
                 self.run_score(public)
-        ledger["predictions"]["EMIT"]["logits"].pop()
+        last_logit = ledger["predictions"]["EMIT"]["logits"].pop()
         mutated = self.write_json("predictions.json", ledger)
         with self.forbid("confirmed.json"):
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 self.run_score(release)
         bound_invalid = self.write_json("bound-invalid.json", {
+            **authorization, "prediction_sha256": mutated["sha256"],
+        })
+        with self.forbid("confirmed.json"):
+            with self.assertRaisesRegex(ValueError, "invalid frozen device predictions"):
+                self.run_score(bound_invalid)
+        ledger["predictions"]["EMIT"]["logits"].append(last_logit)
+        ledger["predictions"]["EMIT"]["probabilities"][0] = 0.0
+        mutated = self.write_json("predictions.json", ledger)
+        bound_invalid = self.write_json("bound-inconsistent-probability.json", {
             **authorization, "prediction_sha256": mutated["sha256"],
         })
         with self.forbid("confirmed.json"):
@@ -326,6 +335,16 @@ class FrozenPairTests(unittest.TestCase):
         denied = subprocess.run(argv, capture_output=True, text=True)
         self.assertEqual(denied.returncode, 2)
         self.assertEqual(self.asset(destination), frozen)
+        release = self.release(json.loads(destination.read_bytes()))
+        scored = self.root / "cli-scored.json"
+        completed = subprocess.run(
+            [sys.executable, "-m", "research.paper2_neon_emit.frozen_pair", "score",
+             "--root", str(self.root), "--prediction", str(self.root / "predictions.json"),
+             "--release", str(self.root / release["path"]), "--release-sha256", release["sha256"],
+             "--output", str(scored)], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.strip(), self.asset(scored)["sha256"])
+        self.assertEqual(json.loads(scored.read_bytes())["independent_confirmation_units"], 0)
 
 
 if __name__ == "__main__":

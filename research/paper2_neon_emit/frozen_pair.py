@@ -9,7 +9,9 @@ import tempfile
 
 import numpy as np
 
-from .adapter import BANDS, describe, extract_windows, freeze_centroid, predict, score_predictions, spectral_indices
+from .adapter import (
+    BANDS, describe, extract_windows, freeze_centroid, predict, score_predictions, sigmoid, spectral_indices,
+)
 from .geometry_cli import load_views
 from .paired_geometry import CommonGrid, _map_window, _spatial_roles, inspect_pair
 from .tiff_window import read_tiff_window
@@ -222,7 +224,8 @@ def _validate_predictions(predictions, items):
         if (view["ids"] != ids or any(a.shape != (len(ids),) for a in (logits, probabilities, classes))
                 or not np.isfinite(logits).all() or not np.isfinite(probabilities).all()
                 or np.any((probabilities < 0) | (probabilities > 1))
-                or classes.dtype.kind not in "iu" or not np.array_equal(classes, logits > 0)):
+                or classes.dtype.kind not in "iu" or not np.array_equal(classes, logits > 0)
+                or not np.allclose(probabilities, sigmoid(logits), rtol=1e-13, atol=1e-15)):
             raise ValueError("Incomplete or invalid frozen device predictions")
 
 
