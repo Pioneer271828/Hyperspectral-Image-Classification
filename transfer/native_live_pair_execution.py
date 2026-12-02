@@ -1,6 +1,7 @@
 """Append-only, independently released WP08 paired execution and audit."""
 
 import csv
+from errno import EDQUOT, ENOSPC
 from pathlib import Path
 from time import perf_counter
 
@@ -14,7 +15,8 @@ from scripts.run_native_released_points import arithmetic
 from transfer import native_long_run as journal, native_scale_training as training, registered_development as dev
 from transfer.g3_training import state_hash
 from transfer.native_coverage_queue import case_lock
-from transfer.native_live_pair import HEADS, PLAN, SEEDS, BUDGET_PLAN, PairedRefreshProvider, approval, registered_arms
+from transfer.native_live_pair import HEADS, PLAN, SEEDS, BUDGET_PLAN, BUDGET_SCHEMAS, COMPACT_PLAN, PairedRefreshProvider, approval, registered_arms
+from transfer import wp08_compact_journal as compact
 from transfer.p4_runtime_device import snapshot
 from transfer.wp_paired_structure_run import memory, write_once
 
@@ -32,10 +34,19 @@ def _provider(root, destination, proposal, release, code, scene, seed, arm, scop
                                  token=token,destination=destination/arm)
 
 
+def _journal(scope):
+    return compact if scope.get("journal_format")==compact.FORMAT else journal
+
+
+def _last(storage, root, row):
+    return row["item"]["training"] if "item" in row else storage.packet(root,row["pin"])["training"]
+
+
 def stage(root, destination, proposal, release, code, scene, seed, arm, phase, *, inject_oom=False):
     root,destination,scope,token = _scope(root,destination,proposal,release,code,scene,seed)
     if phase not in ("prefix","resume","completed"):
         raise ValueError("WP08 requires the approved split path")
+    storage = _journal(scope)
     provider = _provider(root,destination,proposal,release,code,scene,seed,arm,scope,token)
     folder = provider.destination
     folder.parent.mkdir(parents=True,exist_ok=True)
@@ -48,13 +59,13 @@ def stage(root, destination, proposal, release, code, scene, seed, arm, phase, *
         path = folder/"registration.json"
         registration = write_once(root,path,spec)
         contract = digest(spec)
-        rows = journal.checkpoints(root,folder,contract,steps=spec["steps"])
+        rows = storage.checkpoints(root,folder,contract,steps=spec["steps"])
         first = rows[-1]["step"] if rows else 0
         limit = spec["prefix"] if phase == "prefix" else spec["steps"]
         if (phase=="resume" and first<spec["prefix"]) or (phase=="completed" and first!=spec["steps"]):
             raise ValueError("WP08 checkpoint belongs to another interval")
         if phase=="completed":
-            previous=journal.packet(root,rows[-1]["pin"])["training"]
+            previous=_last(storage,root,rows[-1])
             run=training.Run(spec,code["commit"],execution=execution,released=provider)
             run.restore(previous,first)
             if not training._exact(previous,run.pack()):
@@ -69,11 +80,11 @@ def stage(root, destination, proposal, release, code, scene, seed, arm, phase, *
             memory(execution,reset=True)
             run=training.Run(spec,code["commit"],execution=execution,released=provider)
             if rows:
-                run.restore(journal.packet(root,rows[-1]["pin"])["training"],first)
+                run.restore(_last(storage,root,rows[-1]),first)
             else:
                 prior=dict(run.timing)
                 run.start()
-                rows.append(journal.append(folder,run,None,0,0,contract,prior,"initial",started,
+                rows.append(storage.append(folder,run,None,0,0,contract,prior,"initial",started,
                                             cuda_peak=memory(execution)))
             cursor=first
             while cursor<limit and drain["requested"] is None:
@@ -90,13 +101,13 @@ def stage(root, destination, proposal, release, code, scene, seed, arm, phase, *
                 if begin==cursor:
                     break
                 provider.bank.verify_authority(provider.bank.pin)
-                rows.append(journal.append(folder,run,rows[-1]["pin"]["sha256"],begin,cursor,contract,prior,
+                rows.append(storage.append(folder,run,rows[-1]["pin"]["sha256"],begin,cursor,contract,prior,
                     drain["requested"] or ("complete" if cursor==spec["steps"] else "interval"),started,
                     cuda_peak=memory(execution)))
             return dict(status="complete" if cursor==limit else "drained",updates=cursor-first,cursor=cursor,
                         telemetry=telemetry)
         except torch.OutOfMemoryError:
-            current=journal.checkpoints(root,folder,contract,steps=spec["steps"])
+            current=storage.checkpoints(root,folder,contract,steps=spec["steps"])
             last=current[-1] if current else None
             index=len(list(folder.glob("oom-*.json")))+1
             saved=0 if last is None else last["step"]
@@ -105,12 +116,19 @@ def stage(root, destination, proposal, release, code, scene, seed, arm, phase, *
                 cursor=saved,checkpoint=None if last is None else last["pin"],uncommitted_state_discarded=True,
                 seconds_since_interval_start=perf_counter()-started))
             return dict(status="waiting_oom",updates=saved-first,cursor=saved,receipt=pin)
+        except OSError as error:
+            if storage is not compact or error.errno not in (ENOSPC,EDQUOT):
+                raise
+            current=storage.checkpoints(root,folder,contract,steps=spec["steps"])
+            saved=current[-1]["step"] if current else 0
+            return dict(status="waiting_storage",updates=saved-first,cursor=saved,uncommitted_state_discarded=True)
 
 
 @torch.no_grad()
 def audit(root, destination, proposal, release, code, scene, seed):
     root,destination,scope,token = _scope(root,destination,proposal,release,code,scene,seed)
     result = {}
+    storage = _journal(scope)
     uuid=token["physical_uuid"]
     with arithmetic(root,uuid,telemetry_only=uuid is not None) as numeric:
         for arm in token["arms"]:
@@ -120,7 +138,7 @@ def audit(root, destination, proposal, release, code, scene, seed):
             spec = provider.contract(scope["classes"],seed,arm,1,code["commit"],numeric=numeric.numeric)
             if json_pin(root,path) != spec:
                 raise ValueError("Published run registration differs")
-            rows=journal.checkpoints(root,folder,digest(spec),steps=scope["steps"],read_all=True)
+            rows=storage.checkpoints(root,folder,digest(spec),steps=scope["steps"],read_all=True)
             done=json_pin(root,dev._pin(folder/"completed.json"))
             if (not rows or rows[-1]["step"]!=scope["steps"] or done!={"registration":path,
                 "checkpoint":rows[-1]["pin"],"cursor":scope["steps"],"new_updates":0}):
@@ -164,7 +182,7 @@ def audit(root, destination, proposal, release, code, scene, seed):
         budget_comparison["tighten_a/tighten_b"] = dict(planned_match=a["planned"]==b["planned"],
             actual_match=a["actual"]==b["actual"],final_match=a["final_cap"]==b["final_cap"])
     return write_once(root,destination/"wp08-independent-audit.json",dict(
-        schema=BUDGET_PLAN if "budget_policies" in scope else PLAN,
+        schema=COMPACT_PLAN if storage is compact else BUDGET_PLAN if "budget_policies" in scope else PLAN,
         scope="synthetic_engineering" if engineering else "released_development",
         proposal=proposal, scene=scene, seed=seed, planned_updates=token["updates"], actual_updates=token["updates"],
         real_updates=0 if engineering else token["updates"],
@@ -230,7 +248,7 @@ def summarize(root, proposal, audit_pins, output):
     with (output/"paired-effects.csv").open("x",encoding="utf-8",newline="") as stream:
         writer=csv.writer(stream)
         writer.writerow(("scene","seed","comparison","endpoint","head","correct_delta","n",
-                         "minimum_focus_correct_delta", *(("actual_slot_match", "final_cap_match") if plan["schema"]==BUDGET_PLAN else ())))
+                         "minimum_focus_correct_delta", *(("actual_slot_match", "final_cap_match") if plan["schema"] in BUDGET_SCHEMAS else ())))
         for row in values:
             scene = row["scene"]
             focus = plan["scopes"][scene]["focus_classes"]
@@ -249,7 +267,7 @@ def summarize(root, proposal, audit_pins, output):
                                              row["arms"][control]["slot_budget"]["actual"],
                                              row["arms"][candidate]["slot_budget"]["final_cap"] ==
                                              row["arms"][control]["slot_budget"]["final_cap"])
-                                             if plan["schema"]==BUDGET_PLAN else ())))
+                                             if plan["schema"] in BUDGET_SCHEMAS else ())))
     return dev._json_new(output/"receipt.json",dict(schema=plan["schema"],scope=plan["scope"],planned_updates=plan["planned_updates"],
         actual_updates=sum(v["actual_updates"] for v in values),paired_audits=len(values),
         real_updates=sum(v["real_updates"] for v in values),
@@ -263,7 +281,7 @@ def zero_audit(root, proposal, code, output):
     root = external_directory(root)
     plan = json_pin(root,proposal)
     arms = registered_arms(plan)
-    budgeted = plan["schema"] == BUDGET_PLAN
+    budgeted = plan["schema"] in BUDGET_SCHEMAS
     if plan["code"] != {k:code[k] for k in ("commit","source_hash")} or plan["actual_updates"]:
         raise ValueError("Foreign WP08 zero-update proposal")
     result = {}

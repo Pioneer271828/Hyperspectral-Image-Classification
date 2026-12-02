@@ -13,6 +13,10 @@ from scripts.summarize_unified_cohort import read_pinned
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if "--wp08-compact-review" in argv:
+        from evaluation.wp12_wp08_compact import main as compact_review
+
+        return compact_review([arg for arg in argv if arg != "--wp08-compact-review"])
     if "--positive-control-case" in argv or "--positive-control-publish" in argv:
         from evaluation.wp12_positive_cli import main as positive_control
 

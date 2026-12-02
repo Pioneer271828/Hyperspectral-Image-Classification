@@ -15,31 +15,34 @@ from evaluation.frozen_training_stages import file_pin, json_pin, pinned
 from model.research_config import digest
 from research_runtime import external_directory
 from transfer import native_live_pair as design, native_live_pair_execution as run
-from transfer import registered_development as dev
+from transfer import registered_development as dev, wp08_compact_journal as compact_journal
 from transfer.p4_runtime_device import CPU, CUDA_FP64_WEIGHT, UUID, WORKSPACE, ResourceUnavailable, lease
 from transfer.wp_paired_structure_run import write_once
 
 
 QUEUE = "wp08_seed_pair_queue_v2"
 BUDGET_QUEUE = "wp08_seed_budget_queue_v3"
+COMPACT_QUEUE = "wp08_seed_compact_queue_v4"
 
 
-def qualify(root, out, code, devices, *, slot_budget=False):
+def qualify(root, out, code, devices, *, slot_budget=False, compact=False, shared_fixture=None):
     from transfer import native_live_pair_fixture as fixture
 
     root,out=map(external_directory,(root,out))
     if not out.is_relative_to(root) or len(devices)!=2 or len(set(devices))!=2 or not all(UUID.fullmatch(x) for x in devices):
         raise ValueError("Synthetic qualification requires two distinct physical devices")
     out.mkdir()
-    fixture.init(out/"fixture")
-    proposal=design.prepare(root,out/"proposal.json",code,fixture=out/"fixture",slot_budget=slot_budget)
+    source = out/"fixture" if shared_fixture is None else shared_fixture
+    if shared_fixture is None:
+        fixture.init(source)
+    proposal=design.prepare(root,out/"proposal.json",code,fixture=source,slot_budget=slot_budget,compact=compact)
     plan=json_pin(root,proposal)
     arms = design.registered_arms(plan)
     cases=[]
     for i,(scene,seed) in enumerate(fixture.SCENE_SEEDS.items()):
         uuid=devices[i] if i<2 else None
         destination=out/scene
-        approve=dict(schema=design.BUDGET_ENGINEERING if slot_budget else design.ENGINEERING_RELEASE,decision="approved",proposal=proposal,
+        approve=dict(schema=design.COMPACT_ENGINEERING if compact else design.BUDGET_ENGINEERING if slot_budget else design.ENGINEERING_RELEASE,decision="approved",proposal=proposal,
             producer=code["commit"],source_hash=code["source_hash"],destination=str(destination),scene=scene,seed=seed,
             arms=list(arms),updates=len(arms)*plan["scopes"][scene]["steps"],physical_uuid=uuid,
             protocol=CPU if uuid is None else CUDA_FP64_WEIGHT,training_route="durable_queue",
@@ -47,19 +50,22 @@ def qualify(root, out, code, devices, *, slot_budget=False):
         if slot_budget:
             spec = plan["scopes"][scene]
             approve["budget_sha256"] = digest([spec["budget_policies"],spec["pairs"][str(seed)]["slot_exposures"]])
+        if compact:
+            approve["journal_format"] = compact_journal.FORMAT
         pin=dev._json_new(out/f"scope-{scene}.json",approve)
         cases.append(dict(scene=scene,seed=seed,destination=str(destination),approval=pin))
-    return dev._json_new(out/"queue.json",dict(schema=BUDGET_QUEUE if slot_budget else QUEUE,proposal=proposal,cases=cases,oom_case="paviaU/64"))
+    return dev._json_new(out/"queue.json",dict(schema=COMPACT_QUEUE if compact else BUDGET_QUEUE if slot_budget else QUEUE,proposal=proposal,cases=cases,oom_case="paviaU/64"))
 
 
 def load(root, queue, code):
     root=external_directory(root)
     data=json_pin(root,queue)
-    if set(data)!={"schema","proposal","cases","oom_case"} or data["schema"] not in (QUEUE,BUDGET_QUEUE) or not data["cases"]:
+    if set(data)!={"schema","proposal","cases","oom_case"} or data["schema"] not in (QUEUE,BUDGET_QUEUE,COMPACT_QUEUE) or not data["cases"]:
         raise ValueError("Invalid WP08 paired queue manifest")
     plan = json_pin(root,data["proposal"])
     design.registered_arms(plan)
-    if (data["schema"] == BUDGET_QUEUE) != (plan["schema"] == design.BUDGET_PLAN):
+    schemas = {QUEUE:design.PLAN,BUDGET_QUEUE:design.BUDGET_PLAN,COMPACT_QUEUE:design.COMPACT_PLAN}
+    if plan["schema"] != schemas[data["schema"]]:
         raise ValueError("WP08 queue schema differs from its proposal")
     ids,folders=set(),[]
     members={}
@@ -101,10 +107,16 @@ def worker(root, queue, code, key):
             for arm in observation["arms"].values():
                 for artifact in (arm["registration"],arm["completed"],*arm["lineage"]):
                     pinned(root,artifact)
+                if data["schema"] == COMPACT_QUEUE:
+                    arm_dir = Path(arm["registration"]["path"]).parent
+                    contract = digest(json_pin(root,arm["registration"]))
+                    rows = compact_journal.checkpoints(root,arm_dir,contract,steps=scope["steps"],read_all=True)
+                    if [row["pin"] for row in rows] != arm["lineage"]:
+                        raise ValueError("Accepted compact artifact lineage differs")
             return dict(status="accepted",updates=0,receipt=pin)
         total=0
         try:
-            injected_arm = "tighten_b" if data["schema"] == BUDGET_QUEUE else "joint_remote"
+            injected_arm = "tighten_b" if data["schema"] in (BUDGET_QUEUE,COMPACT_QUEUE) else "joint_remote"
             for arm in token["arms"]:
                 for phase in ("prefix","resume","completed"):
                     observed=run.stage(*pair,arm,phase,inject_oom=key==data["oom_case"] and arm==injected_arm and phase=="resume")

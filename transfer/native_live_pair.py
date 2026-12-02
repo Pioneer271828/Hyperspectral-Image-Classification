@@ -27,6 +27,7 @@ from transfer.native_released_preflight import open_bank, target_head_baseline
 from transfer.native_scale_observation import EDGE_POLICY, from_bank
 from transfer.native_support import NativeSupportModel, forward_released_observation
 from transfer.p4_runtime_device import CPU, CUDA_FP64_WEIGHT, UUID
+from transfer.wp08_compact_journal import FORMAT as COMPACT_FORMAT
 
 
 PLAN = "wp08_native_live_released_pair_proposal_v2"
@@ -37,6 +38,10 @@ BUDGET_PLAN = "wp08_native_live_released_budget_proposal_v3"
 BUDGET_RELEASE = "wp08_native_live_released_budget_authorization_v3"
 BUDGET_ENGINEERING = "wp08_native_live_budget_engineering_only_v3"
 BUDGET_FORMAT = "wp08_native_live_released_budget_checkpoint_v3"
+COMPACT_PLAN = "wp08_native_live_released_compact_proposal_v4"
+COMPACT_RELEASE = "wp08_native_live_released_compact_authorization_v4"
+COMPACT_ENGINEERING = "wp08_native_live_compact_engineering_only_v4"
+BUDGET_SCHEMAS = (BUDGET_PLAN, COMPACT_PLAN)
 BUDGET_ARMS = {
     "local": ("local", False, (0, 0, 0, 0, 0)),
     "fixed": ("fixed", False, (8, 8, 8, 8, 8)),
@@ -72,7 +77,7 @@ def _policy(arm, visit_period):
 def registered_arms(plan):
     if plan["schema"] == PLAN and plan["arms"] == list(ARMS):
         return ARMS
-    if plan["schema"] == BUDGET_PLAN and plan["arms"] == list(BUDGET_ARMS):
+    if plan["schema"] in BUDGET_SCHEMAS and plan["arms"] == list(BUDGET_ARMS):
         return tuple(BUDGET_ARMS)
     raise ValueError("Foreign WP08 proposal or arm roster")
 
@@ -121,7 +126,9 @@ def _schedule(tiles, seed):
 
 
 @torch.no_grad()
-def prepare(root, output, code, *, fixture=None, slot_budget=False):
+def prepare(root, output, code, *, fixture=None, slot_budget=False, compact=False):
+    if compact and not slot_budget:
+        raise ValueError("Compact WP08 proposal requires the registered budget route")
     root = external_directory(root)
     arms = tuple(BUDGET_ARMS) if slot_budget else ARMS
     result = {}
@@ -195,10 +202,12 @@ def prepare(root, output, code, *, fixture=None, slot_budget=False):
         if slot_budget:
             result[name]["budget_policies"] = budget_policies(labeled)
             result[name]["slot_exposure_policy"] = "sum_of_per_visit_cap_and_matchable_directed_slots"
+        if compact:
+            result[name]["journal_format"] = COMPACT_FORMAT
         bank.verify_authority(bank.pin)
         if state_hash(source) != before:
             raise ValueError("Preflight changed the authenticated source")
-    return dev._json_new(external_directory(output), dict(schema=BUDGET_PLAN if slot_budget else PLAN, decision="proposal_only",
+    return dev._json_new(external_directory(output), dict(schema=COMPACT_PLAN if compact else BUDGET_PLAN if slot_budget else PLAN, decision="proposal_only",
         scope="released_development" if fixture is None else "synthetic_engineering",
         code={k:code[k] for k in ("commit","source_hash")}, arms=list(arms), seeds=list(SEEDS), passes=PASSES,
         distances=list(DISTANCES), scopes=result, planned_updates=sum(r["planned_updates"] for r in result.values()),
@@ -217,7 +226,8 @@ def approval(root, proposal_pin, release_pin, code, destination, scene, seed):
         raise ValueError("A separately issued WP08 real execution release is required")
     token = json_pin(root, release_pin)
     arms = registered_arms(plan)
-    budgeted = plan["schema"] == BUDGET_PLAN
+    budgeted = plan["schema"] in BUDGET_SCHEMAS
+    compact = plan["schema"] == COMPACT_PLAN
     if (plan["decision"] != "proposal_only"
             or plan["code"] != {k:code[k] for k in ("commit","source_hash")}
             or scene not in SCENES or seed not in SEEDS or plan["actual_updates"] or plan["query"] or plan["raw_gt"]):
@@ -239,6 +249,8 @@ def approval(root, proposal_pin, release_pin, code, destination, scene, seed):
         physical_uuid=uuid, protocol=CPU if uuid is None else CUDA_FP64_WEIGHT,
         training_route="durable_queue", resource_policy="physical_lock_and_telemetry", raw_gt_authorized=False,
         query_authorized=False)
+    if compact:
+        expected["schema"] = COMPACT_ENGINEERING if engineering else COMPACT_RELEASE
     if budgeted:
         policies = budget_policies(spec["visit_period"])
         pair = spec["pairs"][str(seed)]
@@ -246,6 +258,10 @@ def approval(root, proposal_pin, release_pin, code, destination, scene, seed):
         if spec["budget_policies"] != policies or pair["slot_exposures"] != exposure:
             raise ValueError("Registered budget clocks or predicted slot exposure differ")
         expected["budget_sha256"] = digest([policies, exposure])
+    if compact:
+        expected["journal_format"] = COMPACT_FORMAT
+    if ("journal_format" in spec) != compact or (compact and spec["journal_format"] != COMPACT_FORMAT):
+        raise ValueError("WP08 compact journal format differs from the proposal")
     if token != expected:
         raise ValueError("WP08 execution release does not bind source, complete pairing, budget and destination")
     return plan, token
@@ -318,6 +334,8 @@ class PairedRefreshProvider:
         if self.budgeted:
             contract["slot_budget"] = deepcopy(self.scope["budget_policies"][arm])
             contract["slot_exposures"] = deepcopy(self.scope["pairs"][str(seed)]["slot_exposures"][arm])
+        if "journal_format" in self.scope:
+            contract["journal_format"] = self.scope["journal_format"]
         return contract
 
     def check_destination(self, path):

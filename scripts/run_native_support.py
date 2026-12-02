@@ -32,6 +32,7 @@ def main():
     qualify.add_argument("--out", required=True)
     qualify.add_argument("--devices",nargs=2,required=True)
     qualify.add_argument("--slot-budget",action="store_true")
+    qualify.add_argument("--compact-journal",action="store_true")
     for name in ("pair-queue","pair-worker"):
         queue = actions.add_parser(name)
         queue.add_argument("--runs",required=True)
@@ -46,6 +47,7 @@ def main():
         pair.add_argument("--out", required=True)
         if name == "pair-prepare":
             pair.add_argument("--slot-budget",action="store_true")
+            pair.add_argument("--compact-journal",action="store_true")
         else:
             pair.add_argument("--proposal", nargs=2, required=True)
         if name in ("pair-stage","pair-audit"):
@@ -100,7 +102,7 @@ def main():
     if args.action in ("pair-qualify","pair-queue","pair-worker"):
         from transfer import native_live_pair_queue as queue
         if args.action=="pair-qualify":
-            result=queue.qualify(args.runs,args.out,code,args.devices,slot_budget=args.slot_budget)
+            result=queue.qualify(args.runs,args.out,code,args.devices,slot_budget=args.slot_budget,compact=args.compact_journal)
         elif args.action=="pair-queue":
             result=queue.queue_run(args.runs,pin(args.queue),code,args.workers)
         else:
@@ -108,7 +110,7 @@ def main():
     elif args.action.startswith("pair-"):
         from transfer import native_live_pair as design, native_live_pair_execution as pair
         if args.action == "pair-prepare":
-            result = design.prepare(args.runs,args.out,code,slot_budget=args.slot_budget)
+            result = design.prepare(args.runs,args.out,code,slot_budget=args.slot_budget,compact=args.compact_journal)
         else:
             proposal = pin(args.proposal)
             if args.action == "pair-zero-audit":
