@@ -33,3 +33,24 @@ def test_session_publishes_once_and_removes_interrupted_partial_output(tmp_path:
     assert read_json(tmp_path / "scan-000000" / "receipt.json") == {"complete": True}
     with pytest.raises(FileExistsError):
         publish_scan(ToyProducer(), "reference", tmp_path, 0)
+
+
+def test_session_rechecks_configuration_after_staging_and_preserves_prior_commit(tmp_path: Path):
+    publish_scan(ToyProducer(), "reference", tmp_path, 0)
+    observations = iter((True, False))
+
+    def unchanged():
+        if not next(observations):
+            raise ValueError("deployment configuration changed")
+
+    with pytest.raises(ValueError, match="configuration changed"):
+        publish_scan(ToyProducer(), "reference", tmp_path, 1, verify=unchanged)
+    assert [path.name for path in tmp_path.iterdir()] == ["scan-000000"]
+
+
+def test_session_rejects_a_dangling_publication_symlink(tmp_path: Path):
+    final = tmp_path / "scan-000000"
+    final.symlink_to("absent", target_is_directory=True)
+    with pytest.raises(FileExistsError):
+        publish_scan(ToyProducer(), "reference", tmp_path, 0)
+    assert final.is_symlink()
