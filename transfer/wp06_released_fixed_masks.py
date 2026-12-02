@@ -52,8 +52,8 @@ class ReleasedFixedGraph(FixedNativeGraph):
 def measure_mask(mask, centers, n):
     edges = [divmod(i,n) for i in mask]
     distances = sorted(hypot(*(centers[r]-centers[c])) for r,c in edges)
-    return dict(receivers=sorted(Counter(r for r,_ in edges).items()),
-                senders=sorted(Counter(c for _,c in edges).items()), nnz=len(edges),
+    return dict(receivers=[list(x) for x in sorted(Counter(r for r,_ in edges).items())],
+                senders=[list(x) for x in sorted(Counter(c for _,c in edges).items())], nnz=len(edges),
                 distance_bins=np.bincount(np.searchsorted(POLICY["distance_bins_pixels"],distances,side="right"),
                                            minlength=len(POLICY["distance_bins_pixels"])+1).tolist(),
                 distances=distances)
