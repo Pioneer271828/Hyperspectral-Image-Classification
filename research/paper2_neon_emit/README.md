@@ -26,3 +26,22 @@ PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 \
   python -m unittest discover -s research/paper2_neon_emit -p 'test_adapter.py' -v
 python research/paper2_neon_emit/check_catalog.py <public-json-directory>
 ```
+
+## WP02 原生分块小窗入口
+
+输入由有权限的数据方或公开数据适配器提供。几何阶段使用单独的无标签清单和获准的本地小窗目录。命令将回执写到标准输出，适合在授权 LXC 上把数据、代码和接收证据分开核验。
+
+```bash
+python -m research.paper2_neon_emit.geometry_cli \
+  --manifest /path/to/geometry-manifest.json --root /path/to/approved-chips
+```
+
+`schema_version: 1`，必填 `protocol_id`、`evidence_kind`、`quality_scope`、两项 `views` 与 `comparison`。按来源用 `public_observation`、`custody_release` 或 `controlled_fixture`。仅有 NoData 时用 `declared_nodata_only`，这种回执的诊断计数不通过正式 QA。只有经发布说明核对过的完整产品 QA 用 `provider_quality`，并在各视图的 `required_quality_layers` 登记适用的必需层。
+
+- 每个视图绑定仪器、产品、原始场景、UTC 时次、交付网格 CRS/仿射/形状、`[row_off, col_off, height, width]`、原生有效波长与 FWHM 或其缺失。每个反射率、QA 或原像元索引 GeoTIFF 材料绑定根目录内相对路径、字节、SHA-256 和 1 基文件波段。反射率要求每波段缩放、偏移及 NoData，输出量纲为 1。QA 使用整数集合或位标志。根据多层 QA、数据集掩膜、NoData、非有限和无效原像元编号联合屏蔽。读取的是角色批准的本地资产，校验摘要会流式读完该资产，GDAL 只解码和小窗相交的块。不要把未批准的整景交给此入口。
+- 已正射但有原阵列查找表的输入保留发布方导出的原始行列编号栅格，存为扁平 `native_ids` 及 `native_shape`。规则仿射裁片保留 `native_origin`。接口不消费未正射 HDF5/NetCDF 或自行生成 GLT。NIWO 按原官方 GLT 路径在授权方裁窗并携带原索引，然后可进入此入口。产品级时次不代替逐像元飞行线日期。
+- `comparison.grid` 固定同一投影到米的北向网格。异 CRS 或旋转网格须先经有记录的投影与原像元绑定。按原生像元与目标格相交面积筛覆盖范围和 QA，同时报告代表中心的原像元距离。使用固定 `comparison.registration` 轴上的近邻好波段做梯度位移诊断。所有候选位移在相同支持上比较，不自动移动任何像元。共同格、完整奇数边长邻域、角色矩形内邻域和确定性中心 ID 去重各有分母。即使几何和 QA 预检都通过，中心像元及相同场景的邻域也不能当作独立地理单元。
+- 光谱诊断按 007 原固定轴和 12 nm 最大相邻跨度报告精确对应、相邻波段插值范围和缺口。当前入口只看实际交付轴，稀疏三波段的诊断不能替代全谱元数据。固定几何回执和真实源角色、独立参考地块及确认角色后，才用原 `adapter.py` 的源质心和双视图同点度量。GeoTIFF 几何回执不会开启标签或 query，也不提供模型分数。
+
+验收命令在同一 LXC 运行。 `python -m unittest research.paper2_neon_emit.test_geometry_intake -v` 独立生成带块的 GeoTIFF、QA 与几何对抗夹具。`PYTHONPATH=research/paper2_neon_emit python -m unittest discover -s research/paper2_neon_emit -p test_adapter.py -v` 复验原科学基线。
+

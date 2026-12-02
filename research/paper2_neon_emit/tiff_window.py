@@ -342,6 +342,9 @@ def read_tiff_window(root, spec):
     row, col, height, width = _integers(spec["window"], 4, "window")
     if not height or not width or row + height > grid.shape[0] or col + width > grid.shape[1]:
         raise ValueError("Window must lie wholly inside the frozen GeoTIFF grid")
+    selected = sum(len(member["bands"]) for member in spec["reflectance"])
+    if height * width * max(1, selected) > 64_000_000:
+        raise ValueError("Native window exceeds the bounded decode capacity")
     window = Window(col, row, width, height)
     native_shape = _integers(spec.get("native_shape", grid.shape), 2, "native shape", minimum=1)
 
@@ -370,8 +373,18 @@ def read_tiff_window(root, spec):
     reflectance[~good] = np.nan
     reflectance[:, ~valid] = np.nan
     receipt = {
+        "sensor": sensor,
+        "product": product,
+        "scene_id": scene_id,
+        "acquired_utc": acquired.isoformat(),
+        "crs": grid.crs.to_string(),
+        "source_shape": list(native_shape),
         "window": [row, col, height, width],
+        "window_transform": list(window_transform(window, grid.transform))[:6],
         "reflectance_unit": "1",
+        "wavelengths_nm": wavelengths.tolist(),
+        "good_bands": good.tolist(),
+        "fwhm_nm": fwhm.tolist() if fwhm is not None else None,
         "reflectance_assets": rfl_receipts,
         "quality_assets": qa_receipts,
         "native_ids": id_receipt,
