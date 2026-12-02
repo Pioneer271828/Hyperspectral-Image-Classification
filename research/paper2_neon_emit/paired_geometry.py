@@ -129,7 +129,7 @@ def _map_window(view, grid, columns, center_error_limit, role_groups):
     ids = np.where(present, ids, -1)
     crossing_ids = 0
     if role_groups is not None:
-        hit_x, hit_y = (weights_x > 0).astype(float), (weights_y > 0).astype(float)
+        hit_x, hit_y = (weights_x > 1e-7).astype(float), (weights_y > 1e-7).astype(float)
         fit = (hit_y.T @ ((role_groups == 1) & eligible) @ hit_x) > 0
         confirm = (hit_y.T @ ((role_groups == 2) & eligible) @ hit_x) > 0
         fit_ids = view.native_ids[fit & (view.native_ids >= 0)]
@@ -332,6 +332,7 @@ def assess_pair(first, second, spec, *, provider_quality):
         "complete_windows_before_roles": int(complete.sum()),
         "role_local_windows_before_deduplication": int(role_complete.sum()),
         "distinct_native_center_pairs": len(centres),
+        "deduplication_method": "row_major_greedy_unique_center_ids",
         "distinct_centres_by_role": role_counts,
         "diagnostic_role_units": len({int(units[y, x]) for y, x, _, _ in centres}) if units is not None else None,
         "footprint_sha256": hashlib.sha256(footprint.tobytes()).hexdigest(),
