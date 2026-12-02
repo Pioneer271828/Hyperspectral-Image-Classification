@@ -40,14 +40,14 @@ def graph_hashes(producer):
 
     def observe(builder, *args, **kwargs):
         state = actual(builder, *args, **kwargs)
-        records.append({name: producer.tensor_hash(getattr(state, name)) for name in ("assignment", "adjacency")})
+        records.append(dict(Q=producer.tensor_hash(state.Q), A0=producer.tensor_hash(state.A0)))
         return state
 
     with patch.object(LearnableSuperpixelGraph, "build_graph", observe):
         yield records
 
 
-def graph_audit(producer, root, folder):
+def graph_audit(producer, root):
     runner = ResidentPrecision(producer, "optimized")
     with graph_hashes(producer) as graphs:
         original = publish_scan(producer, "optimized", folder(root, "graph-original"), 0)
@@ -62,7 +62,7 @@ def graph_audit(producer, root, folder):
     return dict(actual_qa_per_tile=graphs[:5], compared_scans=3, all_qa_exact=True, reused_model_same_endpoints=True)
 
 
-def fault_audit(producer, root, folder, expected_commit):
+def fault_audit(producer, root, expected_commit):
     d = producer.deployment
     probes = {}
     runner = ResidentPrecision(producer, "optimized")
@@ -210,8 +210,8 @@ def main():
     root.mkdir()
     with physical_lease(rule["gpu"]):
         producer.require_physical_device()
-        graph = graph_audit(producer, root, folder)
-        faults = fault_audit(producer, root, folder, args.expected_commit)
+        graph = graph_audit(producer, root)
+        faults = fault_audit(producer, root, args.expected_commit)
         profile = {}
         for name, worker, arm in (("budget-fp32", producer, "budget-fp32"), ("reference", producer, "reference"),
                                   ("optimized-resident", ResidentPrecision(producer, "optimized"), "optimized")):
