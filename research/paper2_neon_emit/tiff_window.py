@@ -63,9 +63,13 @@ def _nodata(value, name):
         return None
     if isinstance(value, str) and value.lower() == "nan":
         return float("nan")
-    if type(value) not in (float, int) or not np.isfinite(float(value)):
-        raise ValueError(f"{name} must be a finite value, null or 'nan'")
-    return value
+    if type(value) in (float, int):
+        try:
+            if np.isfinite(float(value)):
+                return value
+        except OverflowError:
+            pass
+    raise ValueError(f"{name} must be a finite value, null or 'nan'")
 
 
 def _same_nodata(declared, embedded):
@@ -129,6 +133,10 @@ def _local_asset(root, spec):
         raise ValueError(f"Asset byte count mismatch for {relative}")
     digest = hashlib.sha256()
     with path.open("rb") as stream:
+        magic = stream.read(4)
+        if magic not in (b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"):
+            raise ValueError(f"Asset has no TIFF or BigTIFF header: {relative}")
+        digest.update(magic)
         for block in iter(lambda: stream.read(1024**2), b""):
             digest.update(block)
     if digest.hexdigest() != wanted or _file_stamp(path) != stamp:
@@ -299,6 +307,8 @@ def _native_ids(root, spec, grid, window, shape):
         result[present] = ids[present]
         receipt["source"] = "explicit_native_index"
         return result, receipt
+    if shape != grid.shape and "native_origin" not in spec:
+        raise ValueError("A cropped affine asset needs its frozen native origin")
     base_row, base_col = _integers(spec.get("native_origin", (0, 0)), 2, "native origin")
     height, width = grid.shape
     if base_row + height > native_height or base_col + width > native_width:
@@ -335,6 +345,7 @@ def read_tiff_window(root, spec):
     window = Window(col, row, width, height)
     native_shape = _integers(spec.get("native_shape", grid.shape), 2, "native shape", minimum=1)
 
+    quality, qa_receipts = _quality(root, spec["quality"], spec.get("required_quality_layers"), grid, window)
     reflectance, numeric, rfl_receipts = _reflectance(root, spec["reflectance"], grid, window)
     count = reflectance.shape[0]
     wavelengths = _numbers(spec["wavelengths_nm"], count, "wavelengths_nm")
@@ -352,7 +363,6 @@ def read_tiff_window(root, spec):
         if low > high:
             raise ValueError("Reflectance range is reversed")
         numeric &= (reflectance >= low) & (reflectance <= high)
-    quality, qa_receipts = _quality(root, spec["quality"], spec.get("required_quality_layers"), grid, window)
     ids, id_receipt = _native_ids(root, spec, grid, window, native_shape)
 
     all_good_bands = numeric[good].all(axis=0)
