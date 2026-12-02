@@ -187,8 +187,9 @@ class Run:
                 from transfer.native_external_paired import ExternalPairedProvider
                 from transfer.wp_paired_structure import StructuralProvider
                 from transfer.native_live_pair import PairedRefreshProvider
+                from transfer.wp06_released_fixed_masks import FixedMaskProvider
                 if (type(released) not in (MatchedProvider, ProductionProvider, ExternalPairedProvider, StructuralProvider,
-                                           PairedRefreshProvider)
+                                           PairedRefreshProvider, FixedMaskProvider)
                         and (type(released) not in (*providers, PositiveProvider, EdgeProvider, PairedHeadProvider) or not released.is_synthetic)):
                     raise ValueError("Unknown released supervision provider")
         self._capacity = None
