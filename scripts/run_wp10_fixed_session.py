@@ -47,7 +47,7 @@ def emit(record):
 
 
 class QualifiedProducer:
-    def __init__(self, source, capsule, proof_dir, references, rule):
+    def __init__(self, source, capsule, proof_dir, references, rule, *, check_startup_proofs=True):
         verify_checkout(source, rule["source_commit"])
         # Import the original executable from its own pinned, unchanged checkout.
         sys.path.insert(0, str(source))
@@ -70,15 +70,21 @@ class QualifiedProducer:
         self.proofs = {}
         for arm, pin in rule["proofs"].items():
             path = proof_dir / f"qualification-{arm}.json"
-            attestation = read_json(path, pin)
-            if attestation["variant"] != arm or attestation["tested_commit"] != code["commit"] or attestation["status"] != "passed":
-                raise ValueError("Original variant-specific qualification required")
+            if check_startup_proofs:
+                self.check_proof(arm, path, pin, code["commit"])
             self.proofs[arm] = str(path), pin
         anchors = read_json(references, rule["prior_cuda_endpoint_hashes"])
         self.anchors = {arm: anchors[arm] for arm in rule["arms"]}
         self.capsule, self.rule, self.code = capsule, rule, code
         self.deployment, self.torch, self.tensor_hash = deployment, torch, tensor_hash
         self.source, self.require_frozen_code = source, require_frozen_code
+
+    @staticmethod
+    def check_proof(arm, path, pin, commit):
+        attestation = read_json(path, pin)
+        if (attestation["variant"] != arm or attestation["tested_commit"] != commit
+                or attestation["status"] != "passed"):
+            raise ValueError("Original variant-specific qualification required")
 
     def require_physical_device(self):
         gpu = self.rule["gpu"]
@@ -95,6 +101,10 @@ class QualifiedProducer:
         self.deployment.execute(self.capsule, self.rule["plan_sha256"], destination, self.code,
                                 requested=request, partition="native", gpu=self.rule["gpu"],
                                 cuda_pointwise_proof=proof, cuda_pointwise_variant=arm if proof else "reference")
+        return self.check_scan(destination, arm, request, proof, (
+            "cuda_pointwise_execution_failed", "cuda_pointwise_unavailable"))
+
+    def check_scan(self, destination, arm, request, proof, fallback_reasons):
         check_started = perf_counter_ns()
         receipt = read_json(destination / "receipt.json")
         prediction = destination / "predictions.pt"
@@ -103,8 +113,7 @@ class QualifiedProducer:
         values = self.torch.load(prediction, map_location="cpu", weights_only=True)
         heads = [dict(zip(self.deployment.HEADS, map(self.tensor_hash, row), strict=True)) for row in values]
         selected = "budget-fp32" if receipt["executed"] == "fp32" else receipt["cuda_pointwise_variant"]
-        if selected != arm and (selected != "budget-fp32" or proof is None or receipt["reason"] not in (
-                "cuda_pointwise_execution_failed", "cuda_pointwise_unavailable")):
+        if selected != arm and (selected != "budget-fp32" or receipt["reason"] not in fallback_reasons):
             raise ValueError("Unexpected precision route or fallback")
         if (receipt["tested_commit"] != self.code["commit"] or receipt["requested"] != request
                 or receipt["source_plan_sha256"] != self.rule["plan_sha256"]
@@ -121,18 +130,28 @@ class QualifiedProducer:
         return dict(producer=receipt, selected=selected, head_hashes=heads, verification_ms=elapsed(check_started))
 
 
-def publish_scan(producer, arm, out, seq):
+def publish_scan(producer, arm, out, seq, *, verify=None):
     """Expose one complete five-tile result after the original guard and replay."""
     started = perf_counter_ns()
     final = out / f"scan-{seq:06}"
-    if final.exists():
+    if final.exists() or final.is_symlink():
         raise FileExistsError(final)
+    if verify is not None:
+        verify()
+    admission_ms = elapsed(started)
     with TemporaryDirectory(prefix=".scan-", dir=out) as name:
         stage = Path(name) / "result"
         data = producer.run(stage, arm)
         staged_ms = elapsed(started)
+        before_commit = perf_counter_ns()
+        if verify is not None:
+            verify()
+        precommit_ms = elapsed(before_commit)
+        if final.exists() or final.is_symlink():
+            raise FileExistsError(final)
         stage.rename(final)
-    return dict(seq=seq, arm=arm, staged_ms=staged_ms, published_ms=elapsed(started), **data)
+    return dict(seq=seq, arm=arm, staged_ms=staged_ms, published_ms=elapsed(started),
+                transaction_admission_ms=admission_ms, precommit_source_ms=precommit_ms, **data)
 
 
 def main():
@@ -142,27 +161,41 @@ def main():
     parser.add_argument("--capsule", type=Path, required=True)
     parser.add_argument("--proof-dir", type=Path, required=True)
     parser.add_argument("--references", type=Path, required=True)
-    parser.add_argument("--arm", choices=("budget-fp32", "reference", "optimized"), required=True)
+    parser.add_argument("--arm", choices=("budget-fp32", "reference", "optimized", "qat-both", "ternary"),
+                        default="budget-fp32")
+    parser.add_argument("--session-mode", choices=("per-scan", "resident"), default="per-scan")
     parser.add_argument("--lease-fd", type=int, help="Inherited shared lease descriptor for a coordinated scan")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.session_mode == "per-scan" and args.arm in ("qat-both", "ternary"):
+        parser.error("Use the explicit resident mode to request an unqualified precision")
     started = perf_counter_ns()
     verify_checkout(ROOT, args.expected_commit)
     source, capsule, out = args.producer.resolve(strict=True), args.capsule.resolve(strict=True), args.out.resolve()
     if not out.is_relative_to("/dev/shm") or any(out.is_relative_to(p) for p in (ROOT, capsule, source)):
         raise ValueError("Run in a fresh LXC memory directory outside either checkout and the capsule")
     rule = read_json(CONTRACT)
-    producer = QualifiedProducer(source, capsule, args.proof_dir.resolve(strict=True), args.references.resolve(strict=True), rule)
+    producer = QualifiedProducer(source, capsule, args.proof_dir.resolve(strict=True), args.references.resolve(strict=True),
+                                 rule, check_startup_proofs=args.session_mode == "per-scan")
     from transfer.shared_gpu_lease import physical_lease
+    runner = producer
+    if args.session_mode == "resident":
+        from wp10_resident_precision import ResidentPrecision
+        runner = ResidentPrecision(producer, args.arm)
+
+    def verify_transaction_source():
+        verify_checkout(ROOT, args.expected_commit)
+        verify_checkout(source, rule["source_commit"])
     count = 0
     with physical_lease(rule["gpu"], args.lease_fd):
         producer.require_physical_device()
-        out.mkdir()
+        out.mkdir(mode=0o700)
         emit(dict(event="ready", commit=args.expected_commit, producer=producer.code["commit"], arm=args.arm,
-                  startup_ms=elapsed(started), observations_sha256=rule["observations_sha256"], gpu=rule["gpu"]))
+                  startup_ms=elapsed(started), observations_sha256=rule["observations_sha256"], gpu=rule["gpu"],
+                  session_mode=args.session_mode))
         for line in sys.stdin:
             seq = accept(line, count)
-            emit(dict(event="scan", **publish_scan(producer, args.arm, out, seq)))
+            emit(dict(event="scan", **publish_scan(runner, args.arm, out, seq, verify=verify_transaction_source)))
             count += 1
         producer.require_frozen_code(producer.code)
         verify_checkout(ROOT, args.expected_commit)
