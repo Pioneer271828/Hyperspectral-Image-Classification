@@ -13,7 +13,7 @@ from .paired_geometry import assess_pair
 from .tiff_window import read_tiff_window
 
 
-def run(manifest_path, root):
+def load_views(manifest_path, root):
     raw = Path(manifest_path).read_bytes()
     manifest = json.loads(raw)
     fields = {"schema_version", "protocol_id", "evidence_kind", "quality_scope", "views", "comparison"}
@@ -30,6 +30,11 @@ def run(manifest_path, root):
             for spec in manifest["views"]):
         raise ValueError("Provider QA scope requires explicit product quality layers")
     views = [read_tiff_window(root, spec) for spec in manifest["views"]]
+    return raw, manifest, views, provider_quality
+
+
+def run(manifest_path, root):
+    raw, manifest, views, provider_quality = load_views(manifest_path, root)
     geometry = assess_pair(*views, manifest["comparison"], provider_quality=provider_quality)
     return {"protocol_id": manifest["protocol_id"], "manifest_sha256": hashlib.sha256(raw).hexdigest(),
             "evidence_kind": manifest["evidence_kind"], "quality_scope": manifest["quality_scope"],

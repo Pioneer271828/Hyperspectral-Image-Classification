@@ -97,7 +97,7 @@ def _axis_weights(source_count, target_count, source_offset, target_offset, sour
     return np.maximum(overlaps, 0) / target_step
 
 
-def _map_window(view, grid, columns, center_error_limit, role_groups):
+def _map_window(view, grid, columns, center_error_limit, role_groups, *, sampling="registration"):
     """Map QA over exact cell intersections and carry original centre pixel IDs."""
     if view.crs != grid.crs:
         raise ValueError("Source CRS differs from the frozen metric grid; supply an audited projected crop")
@@ -139,12 +139,20 @@ def _map_window(view, grid, columns, center_error_limit, role_groups):
     for index in columns:
         values = view.reflectance[index]
         valid_values = view.valid & np.isfinite(values)
+        if sampling == "nearest":
+            rasters.append(np.where(eligible, values[np.ix_(ri, ci)], np.nan))
+            continue
         # A very large finite value must never overflow resampling or gradients.
         magnitude = np.max(np.abs(values), where=valid_values, initial=0)
         scale = magnitude if magnitude else 1
         safe = np.zeros(values.shape, dtype=np.float64)
         np.divide(values, scale, where=valid_values, out=safe)
-        rasters.append(weights_y @ safe @ weights_x.T)
+        averaged = weights_y @ safe @ weights_x.T
+        if sampling == "area":
+            with np.errstate(over="ignore", invalid="ignore"):
+                averaged *= scale
+            averaged[~eligible | ~np.isfinite(averaged)] = np.nan
+        rasters.append(averaged)
     stats = {"geometry_cells": int(full_geometry.sum()), "qa_cells": int(full_valid.sum()),
              "aligned_cells": int(eligible.sum()), "source_resolution_m": [source.a, -source.e],
              "max_native_center_error_px": float(center_error[eligible].max()) if eligible.any() else None,
@@ -273,8 +281,8 @@ def _eligible_centres(pair, ids_a, ids_b, side, units):
     return complete, admitted, kept
 
 
-def assess_pair(first, second, spec, *, provider_quality):
-    """Freeze the declared grid and report geometry without changing or scoring pixels."""
+def inspect_pair(first, second, spec, *, provider_quality):
+    """Return the receipt and the ordered, native-ID-deduplicated centres."""
     fields = {"grid", "max_day_gap", "max_center_error_px", "window_side", "registration"}
     if not fields <= set(spec) or set(spec) - fields - {"roles"}:
         raise ValueError("Unexpected or missing geometry policy fields")
@@ -328,6 +336,7 @@ def assess_pair(first, second, spec, *, provider_quality):
         "maximum_day_gap": day_limit,
         "registration": {**result, "bands": plan, "applied_to_geometry": False},
         "fixed_axis_support": bands, "fixed_axis_common_centers_nm": shared_centres,
+        "fixed_axis_scope": "delivered centres only; full native axes must be bound before evaluation",
         "common_cells_before_registration": int(common.sum()),
         "complete_windows_before_roles": int(complete.sum()),
         "role_local_windows_before_deduplication": int(role_complete.sum()),
@@ -338,4 +347,9 @@ def assess_pair(first, second, spec, *, provider_quality):
         "footprint_sha256": hashlib.sha256(footprint.tobytes()).hexdigest(),
         "registration_and_input_prechecks": "blocked" if failures else "passed",
         "blockers": failures, "independent_confirmation_units": 0,
-    }
+    }, centres
+
+
+def assess_pair(first, second, spec, *, provider_quality):
+    """Freeze the declared grid and report geometry without changing or scoring pixels."""
+    return inspect_pair(first, second, spec, provider_quality=provider_quality)[0]

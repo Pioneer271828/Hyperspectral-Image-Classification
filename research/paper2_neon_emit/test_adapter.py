@@ -26,6 +26,22 @@ class PairTests(unittest.TestCase):
         np.testing.assert_allclose(self.describe("NEON", self.neon, raw_scale=10000),
                                    self.describe("EMIT", self.emit), atol=1e-14, rtol=0)
 
+    def test_sparse_original_columns_match_full_spectrum_descriptor(self):
+        wave = self.emit
+        good = np.ones(len(wave), dtype=bool)
+        left, right, _ = spectral_indices("EMIT", wave, good)
+        native = np.union1d(left, right)
+        cube = np.broadcast_to(wave[None, :, None, None] / 2500, (2, len(wave), 7, 7))
+        support = np.ones((2, 7, 7), dtype=bool)
+        full = describe("EMIT", cube, support, wave, good, divisor=1, fill=-9999)
+        sparse = describe("EMIT", cube[:, native], support, wave, good, divisor=1, fill=-9999,
+                          native_columns=native)
+        np.testing.assert_array_equal(full, sparse)
+        truncated = native[:-1]
+        with self.assertRaisesRegex(ValueError, "required native interpolation"):
+            describe("EMIT", cube[:, truncated], support, wave, good, divisor=1, fill=-9999,
+                     native_columns=truncated)
+
     def test_spectral_gaps_and_invalid_support_fail(self):
         with self.assertRaisesRegex(ValueError, "bad"):
             self.describe("NEON", self.neon, bad=14)  # exact 450 nm

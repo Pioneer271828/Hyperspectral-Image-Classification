@@ -45,3 +45,24 @@ python -m research.paper2_neon_emit.geometry_cli \
 
 验收命令在同一 LXC 运行。 `python -m unittest research.paper2_neon_emit.test_geometry_intake -v` 独立生成带块的 GeoTIFF、QA 与几何对抗夹具。`PYTHONPATH=research/paper2_neon_emit python -m unittest discover -s research/paper2_neon_emit -p test_adapter.py -v` 复验原科学基线。
 
+
+## 封存后评分
+
+此入口沿用 NIWO 方案的二分类语义与 C8 质心。类别 0 为林地，类别 1 为合并的灌丛或草本覆盖。NEON 是单独源站点的唯一拟合视图。两种目标观测须在指定地理单元、同一网格和同一中心上评分。
+
+1. 先运行无标签几何入口，存其通过的产品 QA 和配准回执。拟合登记用 `target_manifest` 与 `target_geometry` 绑定小窗和几何摘要，用 `axes` 保存每个产品的完整原生波长、好波段掩膜与实际交付的零基原列。只交付足以覆盖固定轴的相邻列即可。评分入口重新核对完整轴上真正相邻的原列，拒绝把裁片中恰好排列相邻的两列视为原生相邻。
+2. `source` 绑定 `view`、`grid`、`roles` 和独立授权的 `points`。不同源产品可另给 `axis`。源标签表只供拟合，含 `id, unit, row, col, truth`。冻结登记另给不包含真值的 `target_centres` 和 `bootstrap`（预先指定 draws 和 seed）。两个位置的米制采样尺度一致，且地理范围不相交。只使用整窗位于各自登记角色内、源像元去重且通过双侧质量标记的中心。NEON 用面积汇聚，EMIT 用有原索引证明的正射网格最近像元。源侧一次固定质心拟合，优化步数为 0。
+3. `freeze` 在打开源拟合标签前重放目标几何与波段契约。输出封存后的模型、每个目标中心的两侧预测、拟合分母、摘要和零确认标签读取记录。若真实产品或地理角色缺失，评分阶段停止。两个步骤都须由调用者提供从原审批、封存记录取得的 SHA-256。程序校验文件身份并复核已有角色约束，签发方身份与标签独立性由项目托管流程核实。
+4. 单独的确认签发记录必须绑定 `protocol_id`、`evidence_kind`、`prediction_sha256`、`target_geometry_sha256` 与独立 `authority`。它的 `confirmation` 只指向已获准的目标标签表，依封存顺序提供 `id, unit, truth`。文件引用使用根目录内的相对路径与 SHA-256。`score` 复核双侧预测完整性后才读该表，输出 OA、AA、逐类分母、各侧正确数、同格改判、两侧独占正确及按单位效应。按单位有放回重采样的区间仅描述观察到的单元，一单位不给区间。受控夹具的单元不计入真实独立确认。
+
+```bash
+python -m research.paper2_neon_emit.frozen_pair freeze \
+  --root /approved --manifest /approved/evaluation.json --manifest-sha256 "$evaluation_sha" \
+  --output /run/predictions.json
+python -m research.paper2_neon_emit.frozen_pair score \
+  --root /approved --prediction /run/predictions.json --release /approved/confirmation-release.json \
+  --release-sha256 "$release_sha" --output /run/scores.json
+```
+
+本合约沿用 TEAK → NIWO 的相互独立站点分工。Council 实测回执只能进入上面的几何流程。其它产品对采用不同语义、原尺度或源设备时，需要预先定下相应的评价合约和角色再接入。
+

@@ -62,7 +62,7 @@ def extract_windows(cube, qa, permitted, centers):
     return np.stack(windows), np.ones((len(centers), 7, 7), dtype=bool)
 
 
-def describe(sensor, patches, usable, wavelengths_nm, good, *, divisor, fill):
+def describe(sensor, patches, usable, wavelengths_nm, good, *, divisor, fill, native_columns=None):
     """Compute fixed descriptors from extracted C,H,W windows on the same metric grid.
 
     The caller binds the common cell footprints, QA and nodata before extraction.
@@ -71,9 +71,22 @@ def describe(sensor, patches, usable, wavelengths_nm, good, *, divisor, fill):
     area-weighted NEON integer units before division.
     """
     left, right, fraction = spectral_indices(sensor, wavelengths_nm, good)
+    count = BANDS[sensor]
+    if native_columns is not None:
+        native_columns = np.asarray(native_columns)
+        if (native_columns.ndim != 1 or not len(native_columns) or native_columns.dtype.kind not in "iu"
+                or np.any(native_columns < 0) or np.any(native_columns >= count)
+                or np.any(np.diff(native_columns.astype(np.int64)) <= 0)):
+            raise ValueError("Expected distinct ordered original columns")
+        lookup = np.full(count, -1, dtype=int)
+        lookup[native_columns] = np.arange(len(native_columns))
+        left, right = lookup[left], lookup[right]
+        if np.any(left < 0) or np.any(right < 0):
+            raise ValueError("A required native interpolation column was not delivered")
+        count = len(native_columns)
     x = np.asarray(patches)
     valid = np.asarray(usable)
-    if (x.ndim != 4 or not len(x) or x.shape[1:] != (BANDS[sensor], 7, 7) or
+    if (x.ndim != 4 or not len(x) or x.shape[1:] != (count, 7, 7) or
         valid.shape != (len(x), 7, 7) or valid.dtype != bool or not valid.all() or
         not np.issubdtype(x.dtype, np.number) or np.iscomplexobj(x)):
         raise ValueError("Every fixed window requires complete geometric and QA coverage")
@@ -97,21 +110,37 @@ def freeze_centroid(source_features, source_truth):
 
 def paired_scores(model, views, records):
     """Score aligned views against separately released cell labels in frozen order."""
-    ids = [record["id"] for record in records]
-    units = [record["unit"] for record in records]
-    truth = np.array([record["truth"] for record in records])
     if (model["kind"] != "centroid" or model["optimizer_updates"] != 0 or
         not np.isfinite(model["theta"]).all()):
         raise ValueError("Expected a frozen finite C8 centroid")
-    if (not ids or len(set(ids)) != len(ids) or any(not x for x in ids + units) or
-        set(truth.tolist()) != {0, 1} or set(views) != set(BANDS)):
-        raise ValueError("Unique paired cells, declared spatial units, and both classes required")
-    summaries, correct = {}, {}
+    ids = [record["id"] for record in records]
+    if set(views) != set(BANDS):
+        raise ValueError("Both frozen sensor views required")
+    predictions = {}
     for sensor in BANDS:
         view = views[sensor]
         if view["ids"] != ids or len(view["features"]) != len(ids):
             raise ValueError("Each sensor must predict every registered cell in frozen order")
         logits, probability, pred = predict(model, view["features"])
+        predictions[sensor] = {"ids": ids, "logits": logits,
+                               "probabilities": probability, "classes": pred}
+    return score_predictions(predictions, records)
+
+
+def score_predictions(predictions, records):
+    """Apply the original paired metrics to sealed, ordered outputs."""
+    ids = [record["id"] for record in records]
+    units = [record["unit"] for record in records]
+    truth = np.array([record["truth"] for record in records])
+    if (not ids or len(set(ids)) != len(ids) or any(not x for x in ids + units) or
+        set(truth.tolist()) != {0, 1} or set(predictions) != set(BANDS)):
+        raise ValueError("Unique paired cells, declared spatial units, and both classes required")
+    summaries, correct = {}, {}
+    for sensor in BANDS:
+        view = predictions[sensor]
+        if view["ids"] != ids:
+            raise ValueError("Each sensor must predict every registered cell in frozen order")
+        logits, probability, pred = (np.asarray(view[key]) for key in ("logits", "probabilities", "classes"))
         summaries[sensor] = measures(truth, logits, probability, pred)
         correct[sensor] = pred == truth
     a, b = correct["EMIT"], correct["NEON"]
