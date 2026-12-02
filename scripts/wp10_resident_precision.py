@@ -186,7 +186,7 @@ class ResidentPrecision:
         if model.runtime.graph_policy == "reuse_frozen":
             cuda = self.torch.backends.cuda.matmul
             cudnn = self.torch.backends.cudnn
-            scope = self._digest([request_scope, model.signature, model.graph, model.runtime.identity, arm,
+            scope = self._digest([request_scope, model.signature, model.graph, dict(model.runtime.identity), arm,
                                   model.package["weights"]["sha256"], numeric, str(model.runtime.device),
                                   cuda.allow_tf32, cudnn.allow_tf32, cudnn.benchmark, cudnn.deterministic])
             result, cache = run_with_frozen_graphs(
