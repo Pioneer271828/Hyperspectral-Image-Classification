@@ -15,7 +15,7 @@ from model.graph_state import GraphState
 from model.research_config import digest
 from research_runtime import tensor_hash
 from transfer import native_live_pair as source
-from transfer.band_graph_control import FixedNativeGraph, observation_id
+from transfer.band_graph_control import FixedNativeGraph
 from transfer.development_bank_training import _initial
 from transfer.g3_training import state_hash
 from transfer.native_released_points import HEADS, LOSS, MODE, scores
@@ -41,6 +41,12 @@ POLICIES = {
     "binned":POLICY,
     "exact":dict(POLICY,version="wp06_exact_nominal_two_switches_v1",distance_bins_pixels=None),
 }
+
+
+class ReleasedFixedGraph(FixedNativeGraph):
+    def verify(self, actual):
+        if self.view_hash != actual.receipt["observation"]:
+            raise ValueError("Fixed WP06 graph belongs to another released observation")
 
 
 def measure_mask(mask, centers, n):
@@ -125,7 +131,7 @@ def capture(model,actual,producer,role,scale,metric="binned"):
             graphs[norm][arm] = (graph,dict(sha256=tensor_hash(graph),nnz=graph._nnz(),
                                             max_row_mass_error=float(removed.abs().max())))
     costs["a2_seconds"] = perf_counter()-tick
-    identity = dict(observation=observation_id(actual),q=tensor_hash(q),a0=tensor_hash(a0),
+    identity = dict(observation=actual.receipt["observation"],q=tensor_hash(q),a0=tensor_hash(a0),
                     centers=tensor_hash(centers),masks=masks,proof=proof,
                     a2={norm:{arm:v[1] for arm,v in choices.items()} for norm,choices in graphs.items()})
     return state,graphs,identity,costs
@@ -206,6 +212,8 @@ class FixedMaskProvider:
                 "WP06 observation bank or scope differs")
         self.anchor=self.baseline(self.seed)
         self.capture_cache={}
+        self.graph_by_observation={role:{item["observation"]:item for item in rows.values()}
+                                   for role,rows in self.item["graphs"].items()}
         self.timing=Counter()
         self.diagnostic=False
 
@@ -244,12 +252,12 @@ class FixedMaskProvider:
         return actual,np.asarray(points.points,dtype=np.int64).reshape((-1,2)),points
 
     def _bound(self,actual,role):
-        key=observation_id(actual)
+        key=actual.receipt["observation"]
         if key not in self.capture_cache:
-            tile=str(actual.receipt["source"]["tile"])
+            expected=self.graph_by_observation[role][key]
             state,graphs,identity,timing=capture(self.anchor,actual,self.producer,role,
                       self.item["scope"]["graph_scale"],self.item["metric"])
-            require(identity==self.item["graphs"][role][tile],"WP06 fixed graph registration differs")
+            require(identity==expected,"WP06 fixed graph registration differs")
             self.capture_cache[key]=state,graphs,identity
             self.timing.update(timing)
         return self.capture_cache[key]
@@ -271,7 +279,7 @@ class FixedMaskProvider:
             called.append(proof["sha256"])
             return original(regions,a2.to(regions.device),dataset_name)
         timing={}
-        override=FixedNativeGraph(observation_id(actual),state)
+        override=ReleasedFixedGraph(identity["observation"],state)
         override.verify(actual)
         t=perf_counter()
         with patch.object(model.backbone,"graph_stage2",consume):
