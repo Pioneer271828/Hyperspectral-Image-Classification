@@ -12,9 +12,10 @@ import numpy as np
 from .adapter import (
     BANDS, describe, extract_windows, freeze_centroid, predict, score_predictions, sigmoid, spectral_indices,
 )
+from .custody import verify_release
 from .geometry_cli import load_views
+from .native_window import read_native_window
 from .paired_geometry import CommonGrid, _map_window, _spatial_roles, inspect_pair
-from .tiff_window import read_tiff_window
 
 
 KINDS = {"controlled_fixture", "custody_release"}
@@ -108,6 +109,11 @@ def _features(view, grid, axis, items, tolerance):
     wave = np.asarray(axis["wavelengths_nm"], dtype=float)
     good = np.asarray(axis["good_bands"])
     columns = np.asarray(axis["native_columns"])
+    if "full_wavelengths_nm" in view.receipt and (
+            not np.array_equal(wave, view.receipt["full_wavelengths_nm"])
+            or not np.array_equal(good, view.receipt["full_good_bands"])
+            or not np.array_equal(columns, view.receipt["native_columns"])):
+        raise ValueError("Evaluation spectral contract differs from the embedded full native axis")
     lo, hi, _ = spectral_indices(view.sensor, wave, good)
     if (columns.ndim != 1 or columns.dtype.kind not in "iu" or len(columns) != len(view.wavelengths_nm)
             or np.any(columns < 0) or np.any(columns >= len(wave))
@@ -181,10 +187,12 @@ def freeze(root, manifest_path, manifest_sha256):
     if (source_grid.crs != target_grid.crs or (source_grid.transform.a, source_grid.transform.e) != (
             target_grid.transform.a, target_grid.transform.e) or not _grids_disjoint(source_grid, target_grid)):
         raise ValueError("Source and confirmation grids must have equal metric scale and disjoint footprints")
+    if not isinstance(source["view"], dict):
+        raise ValueError("Source view specification must be an object")
     layers = source["view"].get("required_quality_layers") or []
-    if not set(layers) - {"declared_nodata"}:
+    if not isinstance(layers, list) or not set(layers) - {"declared_nodata"}:
         raise ValueError("Source fit requires explicit product QA")
-    source_view = read_tiff_window(root, source["view"])
+    source_view = read_native_window(root, source["view"])
     if source_view.sensor != "NEON" or source_view.scene_id in {v.scene_id for v in views}:
         raise ValueError("The original source-only C8 fit requires a distinct NEON acquisition")
     labels = _proof(root, source["points"])
@@ -229,7 +237,7 @@ def _validate_predictions(predictions, items):
             raise ValueError("Incomplete or invalid frozen device predictions")
 
 
-def score(root, prediction_path, release_path, release_sha256):
+def score(root, prediction_path, release_path, release_sha256, *, custody_signature=None):
     """Open the sealed confirmation once its independent release binds frozen predictions."""
     root = Path(root).resolve(strict=True)
     release = _bound_json(release_path, release_sha256)
@@ -237,7 +245,13 @@ def score(root, prediction_path, release_path, release_sha256):
                    "authority confirmation", "confirmation release")
     if type(release["schema_version"]) is not int or release["schema_version"] != 1 or release["evidence_kind"] not in KINDS:
         raise ValueError("Unexpected confirmation custody scope")
+    _string(release["protocol_id"], "protocol identity")
     _string(release["authority"], "independent confirmation authority")
+    custody = None
+    if release["evidence_kind"] == "custody_release":
+        custody = verify_release(root, release, release_sha256, custody_signature)
+    elif custody_signature is not None:
+        raise ValueError("Fixture receipts do not accept custody credentials")
     ledger = _bound_json(prediction_path, release["prediction_sha256"])
     if (ledger.get("state") != "predictions_frozen_before_confirmation" or ledger.get("optimizer_updates") != 0
             or ledger.get("confirmation_label_reads") != 0
@@ -267,7 +281,7 @@ def score(root, prediction_path, release_path, release_sha256):
         mask = units == unit
         counts = {s: int(np.count_nonzero(guess[mask] == truth[mask])) for s, guess in by_device.items()}
         n = int(mask.sum())
-        unit_effects.append({"unit": unit, "cells": n, "correct": counts,
+        unit_effects.append({"unit": str(unit), "cells": n, "correct": counts,
                              "OA_delta_pp": 100.0 * (counts["EMIT"] - counts["NEON"]) / n})
     effects = np.asarray([u["OA_delta_pp"] for u in unit_effects])
     interval = None
@@ -285,6 +299,7 @@ def score(root, prediction_path, release_path, release_sha256):
                         "percentile_95_pp": interval,
                         "scope": "conditional on registered observed units; no new-site coverage claim"},
         independent_confirmation_units=len(effects) if release["evidence_kind"] == "custody_release" else 0,
+        custody_registration=custody,
         confirmation_label_reads=1, optimizer_updates=0,
     )
     return result
@@ -318,6 +333,7 @@ def main():
     second.add_argument("--prediction", required=True, type=Path)
     second.add_argument("--release", required=True, type=Path)
     second.add_argument("--release-sha256", required=True)
+    second.add_argument("--custody-signature", help="Detached Ed25519 signature in lowercase hexadecimal.")
     args = parser.parse_args()
     try:
         if args.output.exists():
@@ -325,7 +341,8 @@ def main():
         if args.mode == "freeze":
             receipt = freeze(args.root, args.manifest, args.manifest_sha256)
         else:
-            receipt = score(args.root, args.prediction, args.release, args.release_sha256)
+            receipt = score(args.root, args.prediction, args.release, args.release_sha256,
+                            custody_signature=args.custody_signature)
         content = json.dumps(receipt, sort_keys=True, indent=2, allow_nan=False) + "\n"
         _write_receipt(args.output, content)
         print(hashlib.sha256(content.encode("utf-8")).hexdigest())

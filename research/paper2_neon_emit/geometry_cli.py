@@ -10,7 +10,7 @@ import numpy as np
 import rasterio
 
 from .paired_geometry import assess_pair
-from .tiff_window import read_tiff_window
+from .native_window import read_native_window
 
 
 def load_views(manifest_path, root):
@@ -24,12 +24,14 @@ def load_views(manifest_path, root):
             or manifest["quality_scope"] not in {"declared_nodata_only", "provider_quality"}
             or not isinstance(manifest["views"], list) or len(manifest["views"]) != 2):
         raise ValueError("Invalid geometry-only manifest and evidence declaration")
+    if any(not isinstance(spec, dict) for spec in manifest["views"]):
+        raise ValueError("Each view specification must be an object")
     provider_quality = manifest["quality_scope"] == "provider_quality"
     if provider_quality and any(
             not set(spec.get("required_quality_layers") or []) - {"declared_nodata"}
             for spec in manifest["views"]):
         raise ValueError("Provider QA scope requires explicit product quality layers")
-    views = [read_tiff_window(root, spec) for spec in manifest["views"]]
+    views = [read_native_window(root, spec) for spec in manifest["views"]]
     return raw, manifest, views, provider_quality
 
 

@@ -101,15 +101,18 @@ class _Grid:
         if (dataset.driver != "GTiff" or dataset.crs != self.crs
                 or dataset.shape != self.shape):
             raise ValueError("GeoTIFF driver, CRS or footprint differs from the frozen grid")
-        if not np.isfinite(tuple(dataset.transform)[:6]).all():
-            raise ValueError("GeoTIFF affine has nonfinite coefficients")
+        self.check_affine(dataset.transform, "GeoTIFF")
+
+    def check_affine(self, transform, product):
+        if not np.isfinite(tuple(transform)[:6]).all():
+            raise ValueError(f"{product} affine has nonfinite coefficients")
         inverse = ~self.transform
         height, width = self.shape
         for col, row in ((0, 0), (width, 0), (0, height), (width, height)):
-            got_col, got_row = inverse * (dataset.transform * (col, row))
+            got_col, got_row = inverse * (transform * (col, row))
             if (not np.isfinite((got_col, got_row)).all()
                     or max(abs(got_col - col), abs(got_row - row)) > 1e-6):
-                raise ValueError("GeoTIFF affine differs from the frozen grid at a corner")
+                raise ValueError(f"{product} affine differs from the frozen grid at a corner")
 
 
 def _file_stamp(path):
@@ -117,7 +120,7 @@ def _file_stamp(path):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _local_asset(root, spec):
+def _bound_member(root, spec, signatures, format_name):
     relative = Path(_text(spec["path"], "asset path"))
     if relative.is_absolute() or ".." in relative.parts:
         raise ValueError("Asset must be relative to the authorized root")
@@ -133,9 +136,9 @@ def _local_asset(root, spec):
         raise ValueError(f"Asset byte count mismatch for {relative}")
     digest = hashlib.sha256()
     with path.open("rb") as stream:
-        magic = stream.read(4)
-        if magic not in (b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"):
-            raise ValueError(f"Asset has no TIFF or BigTIFF header: {relative}")
+        magic = stream.read(len(signatures[0]))
+        if magic not in signatures:
+            raise ValueError(f"Asset has no {format_name} header: {relative}")
         digest.update(magic)
         for block in iter(lambda: stream.read(1024**2), b""):
             digest.update(block)
@@ -146,7 +149,8 @@ def _local_asset(root, spec):
 
 
 def _read_asset(root, spec, grid, window, bands, declared_nodata):
-    path, stamp, receipt = _local_asset(root, spec)
+    path, stamp, receipt = _bound_member(
+        root, spec, (b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"), "TIFF or BigTIFF")
     if len(set(bands)) != len(bands):
         raise ValueError("A GeoTIFF member cannot repeat a band")
     # An unpinned GDAL PAM .aux.xml, .msk or other neighboring file must not

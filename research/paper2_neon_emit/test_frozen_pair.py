@@ -17,7 +17,7 @@ from .frozen_pair import freeze, score
 from .geometry_cli import run as geometry
 
 
-class FrozenPairTests(unittest.TestCase):
+class FrozenPairFixture:
     axis = tuple(range(450, 1001, 25))
     shape = (32, 40)
     crs = "EPSG:32633"
@@ -176,6 +176,8 @@ class FrozenPairTests(unittest.TestCase):
 
         return patch.object(Path, "open", guarded_open)
 
+
+class FrozenPairTests(FrozenPairFixture, unittest.TestCase):
     def test_frozen_predictions_then_independent_unit_scoring(self):
         with self.forbid("confirmed.json"):
             ledger = self.run_freeze()

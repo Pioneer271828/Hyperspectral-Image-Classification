@@ -70,7 +70,9 @@ def _registration_plan(first, second, spec):
 
 def _band_support(view):
     """Audit exactly the delivered axis, including unbracketed original centers."""
-    axis = view.wavelengths_nm
+    axis = np.asarray(view.receipt.get("full_wavelengths_nm", view.wavelengths_nm))
+    good = np.asarray(view.receipt.get("full_good_bands", view.good_bands))
+    delivered = set(view.receipt.get("native_columns", range(len(axis))))
     items = []
     for center in GRID_NM:
         at = int(np.searchsorted(axis, center))
@@ -78,10 +80,11 @@ def _band_support(view):
         indices = []
         if at < len(axis) and axis[at] == center:
             indices = [at]
-            supported = bool(view.good_bands[at])
+            supported = bool(good[at])
         elif 0 < at < len(axis):
             indices = [at - 1, at]
-            supported = bool(view.good_bands[indices].all() and axis[at] - axis[at - 1] <= 12)
+            supported = bool(good[indices].all() and axis[at] - axis[at - 1] <= 12)
+        supported &= delivered.issuperset(indices)
         items.append({"center_nm": float(center), "kind": (
             "exact" if len(indices) == 1 else "bracket" if indices else "outside"),
             "source_nm": [float(axis[index]) for index in indices], "usable": supported})
@@ -99,9 +102,11 @@ def _axis_weights(source_count, target_count, source_offset, target_offset, sour
 
 def _map_window(view, grid, columns, center_error_limit, role_groups, *, sampling="registration"):
     """Map QA over exact cell intersections and carry original centre pixel IDs."""
-    if view.crs != grid.crs:
-        raise ValueError("Source CRS differs from the frozen metric grid; supply an audited projected crop")
-    _require_north_up(view.transform)
+    source = view.transform
+    if (view.crs != grid.crs or source.b != 0 or source.d != 0 or source.a <= 0 or source.e >= 0):
+        from .projected_overlap import map_projected
+
+        return map_projected(view, grid, list(columns), center_error_limit, role_groups, sampling)
     sh, sw = view.valid.shape
     h, w = grid.shape
     if sh * h + sw * w > 4_000_000:

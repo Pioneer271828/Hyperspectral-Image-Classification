@@ -39,29 +39,30 @@ python -m research.paper2_neon_emit.geometry_cli \
 `schema_version: 1`，必填 `protocol_id`、`evidence_kind`、`quality_scope`、两项 `views` 与 `comparison`。按来源用 `public_observation`、`custody_release` 或 `controlled_fixture`。仅有 NoData 时用 `declared_nodata_only`，这种回执的诊断计数不通过正式 QA。只有经发布说明核对过的完整产品 QA 用 `provider_quality`，并在各视图的 `required_quality_layers` 登记适用的必需层。
 
 - 每个视图绑定仪器、产品、原始场景、UTC 时次、交付网格 CRS/仿射/形状、`[row_off, col_off, height, width]`、原生有效波长与 FWHM 或其缺失。每个反射率、QA 或原像元索引 GeoTIFF 材料绑定根目录内相对路径、字节、SHA-256 和 1 基文件波段。反射率要求每波段缩放、偏移及 NoData，输出量纲为 1。QA 使用整数集合或位标志。根据多层 QA、数据集掩膜、NoData、非有限和无效原像元编号联合屏蔽。读取的是角色批准的本地资产，校验摘要会流式读完该资产，GDAL 只解码和小窗相交的块。不要把未批准的整景交给此入口。
-- 已正射但有原阵列查找表的输入保留发布方导出的原始行列编号栅格，存为扁平 `native_ids` 及 `native_shape`。规则仿射裁片保留 `native_origin`。接口不消费未正射 HDF5/NetCDF 或自行生成 GLT。NIWO 按原官方 GLT 路径在授权方裁窗并携带原索引，然后可进入此入口。产品级时次不代替逐像元飞行线日期。
-- `comparison.grid` 固定同一投影到米的北向网格。异 CRS 或旋转网格须先经有记录的投影与原像元绑定。按原生像元与目标格相交面积筛覆盖范围和 QA，同时报告代表中心的原像元距离。使用固定 `comparison.registration` 轴上的近邻好波段做梯度位移诊断。所有候选位移在相同支持上比较，不自动移动任何像元。共同格、完整奇数边长邻域、角色矩形内邻域和确定性中心 ID 去重各有分母。即使几何和 QA 预检都通过，中心像元及相同场景的邻域也不能当作独立地理单元。
-- 光谱诊断按 007 原固定轴和 12 nm 最大相邻跨度报告精确对应、相邻波段插值范围和缺口。当前入口只看实际交付轴，稀疏三波段的诊断不能替代全谱元数据。固定几何回执和真实源角色、独立参考地块及确认角色后，才用原 `adapter.py` 的源质心和双视图同点度量。GeoTIFF 几何回执不会开启标签或 query，也不提供模型分数。
+- 已正射但有原阵列查找表的输入保留发布方导出的原始行列编号栅格，存为扁平 `native_ids` 及 `native_shape`。规则仿射裁片保留 `native_origin`。除 GeoTIFF（`format: "geotiff"`，默认）外，`native_window.py` 新增有界原生容器读取：`format: "neon_hdf5"` 直接读取 NEON AOP `DP3.30006.002` HDF5（校验文件头、硬链接/非虚拟数据集、内嵌 EPSG/WKT/`Map_Info`、整数量化缩放与 NoData、`Band_Window_{1,2}` 及末 10 波段屏蔽、逐像元 `Weather_Quality_Indicator`/`Data_Selection_Index`/`Acquisition_Date`）；`format: "emit_netcdf4"` 直接读取配对的 EMIT L2A V001 `RFL` + `MASK` NetCDF4（校验 `_NCProperties`、NetCDF4 维度标尺、`granule_id` 与 UTC 时刻、RFL/MASK 一致的 GLT、5 项像元标志及高位优先解包的 `band_mask`）。产品级时次不代替逐像元飞行线日期。
+- `comparison.grid` 固定同一投影到米的北向网格。北向同 CRS 输入沿用精确轴分离交集；异 CRS 或旋转仿射输入由 `projected_overlap.py` 通过局部重投影加密边多边形（校验 4/8 分段 Hausdorff 曲率与面积重叠容差）按相交面积筛覆盖范围和 QA，并携带原像元编号与代表中心误差。使用固定 `comparison.registration` 轴上的近邻好波段做梯度位移诊断。所有候选位移在相同支持上比较，不自动移动任何像元。共同格、完整奇数边长邻域、角色矩形内邻域和确定性中心 ID 去重各有分母。即使几何和 QA 预检都通过，中心像元及相同场景的邻域也不能当作独立地理单元。
+- 光谱诊断按 007 原固定轴和 12 nm 最大相邻跨度报告精确对应、相邻波段插值范围和缺口。GeoTIFF 入口只看实际交付轴，原生 HDF5/NetCDF4 入口同时绑定内嵌全谱波长与好波段掩膜并在 `frozen_pair` 复核。固定几何回执和真实源角色、独立参考地块（准入规则见 [independent-reference-selection.md](independent-reference-selection.md)）及确认角色后，才用原 `adapter.py` 的源质心和双视图同点度量。几何回执不会开启标签或 query，也不提供模型分数。
 
-验收命令在同一 LXC 运行。 `python -m unittest research.paper2_neon_emit.test_geometry_intake -v` 独立生成带块的 GeoTIFF、QA 与几何对抗夹具。`PYTHONPATH=research/paper2_neon_emit python -m unittest discover -s research/paper2_neon_emit -p test_adapter.py -v` 复验原科学基线。
+验收命令在同一 LXC 运行。`python -m unittest research.paper2_neon_emit.test_geometry_intake research.paper2_neon_emit.test_frozen_pair research.paper2_neon_emit.test_native_custody -v` 独立生成带块的 GeoTIFF、原生 NEON HDF5/EMIT NetCDF4、跨 CRS/旋转重叠、托管签名与几何对抗夹具。`PYTHONPATH=research/paper2_neon_emit python -m unittest discover -s research/paper2_neon_emit -p test_adapter.py -v` 复验原科学基线。
 
 
 ## 封存后评分
 
 此入口沿用 NIWO 方案的二分类语义与 C8 质心。类别 0 为林地，类别 1 为合并的灌丛或草本覆盖。NEON 是单独源站点的唯一拟合视图。两种目标观测须在指定地理单元、同一网格和同一中心上评分。
 
-1. 先运行无标签几何入口，存其通过的产品 QA 和配准回执。拟合登记用 `target_manifest` 与 `target_geometry` 绑定小窗和几何摘要，用 `axes` 保存每个产品的完整原生波长、好波段掩膜与实际交付的零基原列。只交付足以覆盖固定轴的相邻列即可。评分入口重新核对完整轴上真正相邻的原列，拒绝把裁片中恰好排列相邻的两列视为原生相邻。
-2. `source` 绑定 `view`、`grid`、`roles` 和独立授权的 `points`。不同源产品可另给 `axis`。源标签表只供拟合，含 `id, unit, row, col, truth`。冻结登记另给不包含真值的 `target_centres` 和 `bootstrap`（预先指定 draws 和 seed）。两个位置的米制采样尺度一致，且地理范围不相交。只使用整窗位于各自登记角色内、源像元去重且通过双侧质量标记的中心。NEON 用面积汇聚，EMIT 用有原索引证明的正射网格最近像元。源侧一次固定质心拟合，优化步数为 0。
+1. 先运行无标签几何入口，存其通过的产品 QA 和配准回执。拟合登记用 `target_manifest` 与 `target_geometry` 绑定小窗和几何摘要，用 `axes` 保存每个产品的完整原生波长、好波段掩膜与实际交付的零基原列。只交付足以覆盖固定轴的相邻列即可。评分入口重新核对完整轴上真正相邻的原列（对原生 HDF5/NetCDF4 同时强制与内嵌全谱一致），拒绝把裁片中恰好排列相邻的两列视为原生相邻。
+2. `source` 绑定 `view`（支持 `geotiff` 或 `neon_hdf5`）、`grid`、`roles` 和独立授权的 `points`。不同源产品可另给 `axis`。源标签表只供拟合，含 `id, unit, row, col, truth`。冻结登记另给不包含真值的 `target_centres` 和 `bootstrap`（预先指定 draws 和 seed）。两个位置的米制采样尺度一致，且地理范围不相交。只使用整窗位于各自登记角色内、源像元去重且通过双侧质量标记的中心。NEON 用面积汇聚，EMIT 用有原索引证明的正射网格最近像元。源侧一次固定质心拟合，优化步数为 0。
 3. `freeze` 在打开源拟合标签前重放目标几何与波段契约。输出封存后的模型、每个目标中心的两侧预测、拟合分母、摘要和零确认标签读取记录。若真实产品或地理角色缺失，评分阶段停止。两个步骤都须由调用者提供从原审批、封存记录取得的 SHA-256。程序校验文件身份并复核已有角色约束，签发方身份与标签独立性由项目托管流程核实。
-4. 单独的确认签发记录必须绑定 `protocol_id`、`evidence_kind`、`prediction_sha256`、`target_geometry_sha256` 与独立 `authority`。它的 `confirmation` 只指向已获准的目标标签表，依封存顺序提供 `id, unit, truth`。文件引用使用根目录内的相对路径与 SHA-256。`score` 复核双侧预测完整性后才读该表，输出 OA、AA、逐类分母、各侧正确数、同格改判、两侧独占正确及按单位效应。按单位有放回重采样的区间仅描述观察到的单元，一单位不给区间。受控夹具的单元不计入真实独立确认。
+4. 单独的确认签发记录必须绑定 `protocol_id`、`evidence_kind`、`prediction_sha256`、`target_geometry_sha256` 与独立 `authority`。它的 `confirmation` 只指向已获准的目标标签表，依封存顺序提供 `id, unit, truth`。文件引用使用根目录内的相对路径与 SHA-256。当 `evidence_kind == "custody_release"` 时，`custody.py` 在打开预测或确认表前强制校验操作方环境变量 `PAPER2_CUSTODY_REGISTRY`（必须指向提交目录外的独立信任登记文件）及 `--custody-signature` 提供的分离式 Ed25519 签名（签名消息为固定上下文前缀拼接 `release_sha256` 原字节）；`controlled_fixture` 拒绝接受托管签名。`score` 复核双侧预测完整性后才读确认表，输出 OA、AA、逐类分母、各侧正确数、同格改判、两侧独占正确、按单位效应及 `custody_registration`。按单位有放回重采样的区间仅描述观察到的单元，一单位不给区间。受控夹具的单元不计入真实独立确认。
 
 ```bash
 python -m research.paper2_neon_emit.frozen_pair freeze \
   --root /approved --manifest /approved/evaluation.json --manifest-sha256 "$evaluation_sha" \
   --output /run/predictions.json
+PAPER2_CUSTODY_REGISTRY=/operator/custody-registry.json \
 python -m research.paper2_neon_emit.frozen_pair score \
   --root /approved --prediction /run/predictions.json --release /approved/confirmation-release.json \
-  --release-sha256 "$release_sha" --output /run/scores.json
+  --release-sha256 "$release_sha" --custody-signature "$signature_hex" --output /run/scores.json
 ```
 
 本合约沿用 TEAK → NIWO 的相互独立站点分工。Council 实测回执只能进入上面的几何流程。其它产品对采用不同语义、原尺度或源设备时，需要预先定下相应的评价合约和角色再接入。
