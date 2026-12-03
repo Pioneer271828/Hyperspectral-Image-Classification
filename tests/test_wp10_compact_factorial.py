@@ -14,7 +14,7 @@ from compression.g4_compact_precision import (
     dispatch, evidence_scope, geometry, integer_model, protection, qualify, state_pin,
 )
 from compression.g4_compact_recovery import (
-    FIT_ROLES, REMOVED, SEEDS, UPDATES, dense_initial, fixture, gradient_equivalence, recover_factorial,
+    FIT_ROLES, REMOVED, SEEDS, UPDATES, compact_initial, dense_initial, fixture, gradient_equivalence, recover_factorial,
 )
 from compression.int8 import CalibratedMatrix
 from compression.int8_cuda_pointwise import (
@@ -54,7 +54,7 @@ def test_default_dense_initial_is_plain_fp32_and_fixture_roles_are_disjoint(cont
     assert tuple(layer.weight.shape) == (128, 64, 1, 1)
     assert geometry(dense, ARMS[0], REMOVED) == 128
 
-    compact, retained, axes = _mapped_geometry(dense, REMOVED)
+    compact, retained, axes = compact_initial(dense, REMOVED)
     assert len(retained) == 128 - len(REMOVED)
     assert geometry(compact, ARMS[1], REMOVED) == 125
     assert sum(p.numel() for p in compact.parameters()) < sum(p.numel() for p in dense.parameters())
@@ -66,7 +66,7 @@ def test_default_dense_initial_is_plain_fp32_and_fixture_roles_are_disjoint(cont
 
 def test_geometry_rejects_invalid_arms_removed_channels_and_topology():
     dense = dense_initial(SEEDS[0])
-    compact, _, _ = _mapped_geometry(dense, REMOVED)
+    compact, _, _ = compact_initial(dense, REMOVED)
     dense_fp32, compact_fp32, dense_int8, compact_int8 = ARMS
 
     with pytest.raises(ValueError, match="registered controlled arm"):
@@ -111,7 +111,7 @@ def test_geometry_rejects_invalid_arms_removed_channels_and_topology():
 
 def test_calibration_isolation_and_scale_binding(controlled_roles):
     dense = dense_initial(SEEDS[0])
-    compact, _, _ = _mapped_geometry(dense, REMOVED)
+    compact, _, _ = compact_initial(dense, REMOVED)
     _, compact_fp32, dense_int8, compact_int8 = ARMS
     train = controlled_roles["controlled-training"]
 

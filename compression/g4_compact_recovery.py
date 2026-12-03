@@ -58,6 +58,12 @@ def dense_initial(seed):
     return model
 
 
+def compact_initial(dense, removed=REMOVED):
+    compact, retained, axes = _mapped_geometry(dense, removed)
+    compact.backbone.adapter.cache_attention = False
+    return compact, retained, axes
+
+
 def gradient_equivalence(dense, compact, retained, axes, tile):
     """Compare native probabilities and the retained FP32 gradient to a masked oracle."""
     dense, compact = deepcopy(dense), deepcopy(compact)
@@ -170,7 +176,7 @@ def recover(model, arm, roles, schedule, output):
 
 def recover_factorial(seed, roles, output):
     dense = dense_initial(seed)
-    compact, retained, axes = _mapped_geometry(dense, REMOVED)
+    compact, retained, axes = compact_initial(dense, REMOVED)
     expected = state_pin(dense), state_pin(compact)
     train = roles[FIT_ROLES[0]]
     schedule = list(range(len(train))) * (UPDATES // len(train))
