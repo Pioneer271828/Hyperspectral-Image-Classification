@@ -12,7 +12,10 @@ import resource
 from threading import Lock
 from time import perf_counter_ns
 
-from wp10_frozen_graph_cache import GRAPH_POLICIES, run_with_frozen_graphs
+if __package__:
+    from .wp10_frozen_graph_cache import GRAPH_POLICIES, run_with_frozen_graphs
+else:
+    from wp10_frozen_graph_cache import GRAPH_POLICIES, run_with_frozen_graphs
 
 
 FP32 = "fp32"

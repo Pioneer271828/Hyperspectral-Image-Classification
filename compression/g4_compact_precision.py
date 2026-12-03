@@ -56,6 +56,10 @@ def geometry(model, arm, removed):
     """Check the same axes used by physical compaction, including consumers."""
     if arm not in ARMS or set(model.heads.keys()) != {SCENE}:
         raise ValueError("Use a registered controlled arm and its native head")
+    if arm.compact and (not removed or len(set(removed)) != len(removed)
+                        or any(type(index) is not int or not 0 <= index < 128 for index in removed)
+                        or len(removed) >= 128):
+        raise ValueError("Unique stage-1 removed channels with at least one retained channel required")
     width = 128 - len(removed) if arm.compact else 128
     types = (_CompactModel, _CompactBackbone) if arm.compact else (MultiDatasetVCASAHGCN, VCASAHGCNBackbone)
     backbone = model.backbone
@@ -72,6 +76,7 @@ def geometry(model, arm, removed):
             or point.bias is not None or tuple(first.depth_conv.weight.shape) != (width, 1, 3, 3)
             or first.depth_conv.groups != width or tuple(second.point_conv.weight.shape) != (64, width, 1, 1)
             or first.norm.norm_type != "domain_bn" or second.norm.norm_type != "domain_bn"
+            or SCENE not in second.norm.norm.norms
             or second.norm.norm.norms[SCENE].num_features != width):
         raise ValueError("Physical channel axes and pointwise shape differ")
     return width
@@ -108,9 +113,12 @@ def calibration_state(model, arm, removed, plan):
     width = geometry(model, arm, removed)
     layer = model.get_submodule(LAYER)
     if (not arm.low_bit or type(layer) is not CalibratedMatrix or not bool(layer.ranges_frozen)
-            or int(layer.batches_seen) != len(plan["inputs"]) or plan["width"] != width
-            or plan["arm"] != arm.name or plan["schema"] != SCHEMA
-            or plan["graph"] != MultiDatasetVCASAHGCN.export_config(model)
+            or not isinstance(plan, dict)
+            or int(layer.batches_seen) != len(plan.get("inputs", ())) or plan.get("width") != width
+            or plan.get("removed") != (list(removed) if arm.compact else [])
+            or plan.get("role") != "controlled-training" or plan.get("layer") != LAYER
+            or plan.get("arm") != arm.name or plan.get("schema") != SCHEMA
+            or plan.get("graph") != MultiDatasetVCASAHGCN.export_config(model)
             or any(bool(q.observer_enabled) or not bool(q.fake_quant_enabled) for q in layer.quantizers())
             or [q.scale.numel() for q in layer.quantizers()] != [1, width, 1]):
         raise ValueError("Frozen calibration does not match the selected arm")
@@ -122,9 +130,11 @@ class NoIntegerBackend(RuntimeError):
 
 
 def integer_model(model, arm, removed, device):
+    device = torch.device(device)
     width = geometry(model, arm, removed)
     layer = model.get_submodule(LAYER)
-    if type(layer) is not CalibratedMatrix or layer.training or not arm.low_bit:
+    if (type(layer) is not CalibratedMatrix or layer.training or model.training
+            or not bool(layer.ranges_frozen) or not arm.low_bit):
         raise ValueError("Only a frozen recovered low-bit master can be lowered")
     result = deepcopy(model).requires_grad_(False)
     try:
@@ -132,11 +142,13 @@ def integer_model(model, arm, removed, device):
             if not (torch.backends.mkldnn.is_available() and torch.backends.mkldnn.enabled):
                 raise NoIntegerBackend("onednn_unavailable")
             native = OneDNNPointConv(layer.convert())
-        else:
+        elif device.type == "cuda":
             if width != 128:
                 raise NoIntegerBackend("cuda_physical_output_width_unqualified")
             require_cuda_pointwise(device)
             native = CudaInt8PointConv(layer.convert())
+        else:
+            raise NoIntegerBackend("unsupported_device")
     except (CudaPointwiseUnavailable, OneDNNUnavailable) as error:
         raise NoIntegerBackend("integer_backend_unavailable") from error
     _replace(result, LAYER, native)
@@ -146,13 +158,16 @@ def integer_model(model, arm, removed, device):
 @torch.no_grad()
 def complete_scan(model, tiles):
     """Return three heads only after all tiles complete and outputs transfer."""
+    if not tiles:
+        raise ValueError("Controlled scan requires at least one tile")
     device = next(model.parameters()).device
     committed = []
     for tile in tiles:
         image = Tile(tile.key, tile.role, tile.image.to(device), tile.labels)
         heads = tuple(value.cpu() for value in forward(model, image))
-        if any(value.shape != (tile.labels.numel(), len(CLASSES)) or not torch.isfinite(value).all()
-               for value in heads):
+        if len(heads) != len(HEADS) or any(
+                value.shape != (tile.labels.numel(), len(CLASSES)) or not torch.isfinite(value).all()
+                for value in heads):
             raise ValueError("Native controlled scan produced incomplete or nonfinite output")
         committed.append(heads)
     return tuple(torch.cat(parts) for parts in zip(*committed, strict=True))
@@ -177,7 +192,7 @@ def evidence_scope(model, fallback, arm, removed, plan, scales, device, arithmet
     geometry(fallback, fallback_arm, removed)
     if calibration_state(model, arm, removed, plan) != scales:
         raise ValueError("Frozen scales changed from the arm's own calibration")
-    if any(tile.role != "controlled-guard" for tile in guard_tiles):
+    if not guard_tiles or any(tile.role != "controlled-guard" for tile in guard_tiles):
         raise ValueError("Controlled qualification requires an independent guard cohort")
     return digest(dict(schema=SCHEMA, arm=arm.name, layer=LAYER, candidate=state_pin(model),
                        fallback=state_pin(fallback), scales=scales, device=str(device),
@@ -185,19 +200,26 @@ def evidence_scope(model, fallback, arm, removed, plan, scales, device, arithmet
 
 
 def qualify(scope, guards):
-    if set(guards) != set(HEADS):
+    if (not isinstance(guards, dict) or set(guards) != set(HEADS)
+            or any(not isinstance(row, dict) or type(row.get("passes_metric_guards")) is not bool
+                   for row in guards.values())):
         raise ValueError("Every native head needs an independent guard")
     return dict(schema=SCHEMA, scope_sha256=scope, guards=guards,
-                passed=all(row["passes_metric_guards"] for row in guards.values()))
+                passed=all(row["passes_metric_guards"] is True for row in guards.values()))
 
 
 def dispatch(primary, fallback, tiles, proof, scope, *, expected_proof_sha256):
     """Consume a complete request or restart at tile one on the matching FP32 arm."""
     if primary is None:
         return complete_scan(fallback, tiles), "integer_backend_unavailable"
-    if (not isinstance(proof, dict) or proof.get("schema") != SCHEMA or proof.get("scope_sha256") != scope
-            or digest(proof) != expected_proof_sha256
-            or set(proof.get("guards", {})) != set(HEADS) or proof != qualify(scope, proof["guards"])):
+    try:
+        valid = (isinstance(proof, dict) and proof.get("schema") == SCHEMA and proof.get("scope_sha256") == scope
+                 and digest(proof) == expected_proof_sha256
+                 and isinstance(proof.get("guards"), dict) and set(proof["guards"]) == set(HEADS)
+                 and proof == qualify(scope, proof["guards"]))
+    except (ValueError, TypeError):
+        valid = False
+    if not valid:
         return complete_scan(fallback, tiles), "foreign_or_expired_proof"
     if not proof["passed"]:
         return complete_scan(fallback, tiles), "three_head_protection"

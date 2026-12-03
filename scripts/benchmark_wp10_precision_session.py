@@ -10,7 +10,10 @@ import subprocess
 import sys
 from time import perf_counter_ns
 
-from run_wp10_fixed_session import CONTRACT, ROOT, elapsed, read_json, verify_checkout
+if __package__:
+    from .run_wp10_fixed_session import CONTRACT, ROOT, elapsed, read_json, verify_checkout
+else:
+    from run_wp10_fixed_session import CONTRACT, ROOT, elapsed, read_json, verify_checkout
 
 sys.path.insert(0, str(ROOT))
 from research_runtime import external_directory, write_json
@@ -38,6 +41,7 @@ class Session:
         self.arm = arm
         self.session_mode = session_mode
         self.graph_cache = graph_cache
+        self.graph_hash = None
         self.start = perf_counter_ns()
         errors = stack.enter_context(target.with_suffix(".stderr.log").open("xb"))
         self.child = stack.enter_context(subprocess.Popen([

@@ -172,7 +172,10 @@ def _publish_scan(producer, arm, out, seq, *, verify):
 
 
 def main():
-    from wp10_frozen_graph_cache import GRAPH_POLICIES
+    if __package__:
+        from .wp10_frozen_graph_cache import GRAPH_POLICIES
+    else:
+        from wp10_frozen_graph_cache import GRAPH_POLICIES
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-commit", required=True)
@@ -202,7 +205,10 @@ def main():
     from transfer.shared_gpu_lease import physical_lease
     runner = producer
     if args.session_mode == "resident":
-        from wp10_resident_precision import ResidentPrecision
+        if __package__:
+            from .wp10_resident_precision import ResidentPrecision
+        else:
+            from wp10_resident_precision import ResidentPrecision
         runner = ResidentPrecision(producer, args.arm, graph_cache=args.graph_cache)
 
     def verify_transaction_source():
