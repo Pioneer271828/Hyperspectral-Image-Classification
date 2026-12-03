@@ -41,14 +41,21 @@ def _geometry(source, target, raw_rows, raw_cols, n, crossed):
     import shapely
 
     if crossed:
-        first = _footprints(source, target, raw_rows, raw_cols, 4)
-        refined = _footprints(source, target, raw_rows, raw_cols, 8)
         # Refuse when a half-step refinement moves an edge enough to affect the
-        # declared whole-cell area tolerance. This is a local-chip approximation.
+        # declared whole-cell area tolerance. Refine up to 32 segments per edge
+        # so real ~60 m geographic products (e.g. EMIT EPSG:4326 -> EPSG:5070)
+        # satisfy the local-chip tolerance while truly curved coarse cells fail.
         allowance = min(target.transform.a, -target.transform.e) * AREA_TOLERANCE / 8
-        if (shapely.hausdorff_distance(first, refined) > allowance).any():
+        first = _footprints(source, target, raw_rows, raw_cols, 4)
+        result = None
+        for subdivisions in (8, 16, 32):
+            refined = _footprints(source, target, raw_rows, raw_cols, subdivisions)
+            if (shapely.hausdorff_distance(first, refined) <= allowance).all():
+                result = refined
+                break
+            first = refined
+        if result is None:
             raise ValueError("Source edge curvature exceeds the frozen whole-cell tolerance")
-        result = refined
     else:
         result = _footprints(source, target, raw_rows, raw_cols, 1)
     return result, shapely.STRtree(result), n

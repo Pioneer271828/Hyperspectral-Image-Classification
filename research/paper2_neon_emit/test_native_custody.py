@@ -439,18 +439,22 @@ class ProjectedOverlapTests(unittest.TestCase):
         self.assertFalse(eligible[2, 2])
         self.assertTrue(np.isnan(rasters[0, 2, 2]))
 
-        # Independent analytic polygon intersection recalculation for every target cell.
+        # Independent analytic polygon intersection recalculation in local origin coordinates.
+        ox, oy = target_grid.transform.c, target_grid.transform.f
         src_polys = []
         for r in range(src_h):
             for c in range(src_w):
-                corners = [src_transform * (c + dc, r + dr) for dc, dr in ((0, 0), (1, 0), (1, 1), (0, 1))]
+                corners = []
+                for dc, dr in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    cx, cy = src_transform * (c + dc, r + dr)
+                    corners.append((cx - ox, cy - oy))
                 src_polys.append((r, c, shapely.Polygon(corners)))
 
         for tr in range(4):
             for tc in range(4):
                 x0, y1 = target_grid.transform * (tc, tr)
                 x1, y0 = target_grid.transform * (tc + 1, tr + 1)
-                tbox = shapely.box(x0, y0, x1, y1)
+                tbox = shapely.box(x0 - ox, y0 - oy, x1 - ox, y1 - oy)
                 area_total = 0.0
                 area_valid = 0.0
                 weighted = 0.0
@@ -469,19 +473,20 @@ class ProjectedOverlapTests(unittest.TestCase):
     def test_90_degree_rotated_disjoint_roles_no_false_sliver_and_true_crossing_caught(self):
         crs = "EPSG:32633"
         target_grid = CommonGrid(CRS.from_epsg(32633), from_origin(500000.0, 5500000.0, 10.0, 10.0), (4, 4))
-        # Exact 90-degree rotation of a 10m grid aligned to the target grid:
+        # Exact 90-degree rotation of a 10m grid aligned to [500000..500040] x [5499960..5500000]:
         # cos(90 deg) ~ 6e-17 produces floating-point slivers on shared cell boundaries.
-        rot90 = Affine.translation(500040.0, 5500000.0) * Affine.rotation(90.0) * Affine.scale(10.0, -10.0)
+        rot90 = Affine.translation(500000.0, 5499960.0) * Affine.rotation(90.0) * Affine.scale(10.0, -10.0)
         view90 = self._make_window(crs, rot90, np.ones((1, 4, 4)) * 0.5)
         roles = np.array([[1, 1, 2, 2]] * 4, dtype=np.uint8)
         _, eligible, _, stats = map_projected(view90, target_grid, [0], 0.5, roles, "area")
         self.assertTrue(eligible.all())
         self.assertEqual(stats["shared_fit_confirm_native_ids"], 0)
 
-        # Now shift by 5m so source cells genuinely straddle the fit/confirm boundary (col=2).
-        rot90_shifted = Affine.translation(500045.0, 5500000.0) * Affine.rotation(90.0) * Affine.scale(10.0, -10.0)
+        # Now shift by 5m in x so source cells genuinely straddle the fit/confirm boundary (col=2).
+        rot90_shifted = Affine.translation(499995.0, 5499960.0) * Affine.rotation(90.0) * Affine.scale(10.0, -10.0)
         view_cross = self._make_window(crs, rot90_shifted, np.ones((1, 6, 6)) * 0.5)
-        _, _, _, stats_cross = map_projected(view_cross, target_grid, [0], 0.5, roles, "area")
+        _, eligible_cross, _, stats_cross = map_projected(view_cross, target_grid, [0], 0.5, roles, "area")
+        self.assertTrue(eligible_cross.all())
         self.assertGreater(stats_cross["shared_fit_confirm_native_ids"], 0)
 
     def test_cross_crs_utm13_and_wgs84_to_albers5070_independent_verification(self):
