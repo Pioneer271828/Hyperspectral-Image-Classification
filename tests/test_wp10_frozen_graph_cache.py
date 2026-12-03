@@ -401,3 +401,26 @@ def test_benchmark_session_scan_enforces_graph_replay_and_hash_invariance(monkey
                         lambda _c, _n: make_event(0, 5, 0, "h" * 64))
     with pytest.raises(ValueError, match="rebuild arm reported a graph cache"):
         session.scan(0)
+
+
+def test_frozen_graph_cache_detects_inference_mode_tensor_tampering():
+    runtime = _FakeRuntime()
+    requests = _five_requests("inf")
+    times = {"graph_cache_validate_ms": 0.0}
+    built = {}
+
+    def scan_first():
+        with torch.inference_mode():
+            for idx, req in enumerate(requests):
+                key = (runtime.identity["full"], req.identity)
+                state = _make_graph_state(device=runtime.device, seed=idx)
+                runtime.cache[key] = (state, f"feat-{idx}")
+                built[key] = state
+        return {"counts": {"graph_builds": 5, "graph_reuses": 0}}
+
+    run_with_frozen_graphs(runtime, "scope-inf", requests, scan_first, tensor_hash, digest, _clock, times)
+    target = built[(runtime.identity["full"], requests[0].identity)]
+    with torch.inference_mode():
+        target.Q.values().add_(1e-3)
+    with pytest.raises(ValueError, match="identity or values changed"):
+        runtime.cache.verify("scope-inf", runtime=runtime, requests=requests)
