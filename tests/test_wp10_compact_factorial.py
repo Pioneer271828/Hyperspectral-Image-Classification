@@ -1,6 +1,7 @@
 """Unit and integration tests for controlled physical compaction x INT8 recovery."""
 
 from copy import deepcopy
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -302,16 +303,13 @@ def test_end_to_end_cpu_factorial_and_negative_cases(controlled_roles, recovered
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA device required for GPU factorial test")
 def test_end_to_end_cuda_factorial_compact_fallback_and_dense_lowering(controlled_roles, recovered_seed64):
+    gpu_uuid = os.environ.get("CUDA_VISIBLE_DEVICES", "")
+    if not (gpu_uuid.startswith("GPU-") and os.environ.get("CUBLAS_WORKSPACE_CONFIG") == ":4096:8"):
+        pytest.skip("Explicit physical GPU UUID and CUBLAS_WORKSPACE_CONFIG=:4096:8 required for deterministic CUDA")
     models, calibration, _ = recovered_seed64
     device = torch.device("cuda:0")
-    arithmetic = {
-        "protocol": "cuda_test_smoke",
-        "device": "cuda:0",
-        "torch": str(torch.__version__),
-        "cuda": str(torch.version.cuda),
-        "compute_capability": list(torch.cuda.get_device_capability(device)),
-    }
-    cuda, _ = compare_device(models, calibration, controlled_roles, arithmetic)
+    with deployment_arithmetic(gpu_uuid) as arithmetic:
+        cuda, _ = compare_device(models, calibration, controlled_roles, arithmetic)
 
     # Compact INT8 has physical width 125 != 128 -> must fall back bitwise-identically to compact-fp32
     assert cuda["compact-int8"]["backend_reason"] == "cuda_physical_output_width_unqualified"
