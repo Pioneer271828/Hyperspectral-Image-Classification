@@ -12,6 +12,7 @@ from model.research_config import digest
 from research_runtime import hash_file
 from train_spatial import SpatialConfig
 from transfer import p4_coverage_batch as batch, p4_coverage_review as prior, p4_exposure
+from transfer import p4_front_bn
 from transfer import p4_frozen_diagnostic_metrics as independent, p4_frozen_diagnostics as diag
 from transfer import p4_full_budget_registration as registration, p4_runtime_device as device
 from transfer import p4_update_evidence as updates
@@ -311,6 +312,11 @@ def case_audit(folder, scope, reg, case, sha, numeric, *, path_name=None, loaded
             'advance': [call['timing'] for call in receipts], 'completed': proof['timing']})
     if classes is not None:
         row['class_count'] = scene.classes
+    bn_mode = case.get('front_bn')
+    if bn_mode is not None:
+        model.load_state_dict(state['model'], strict=True)
+        row['front_bn'] = p4_front_bn.verify(state['trace'], bn_mode, p4_front_bn.modules(model, scene.dataset))
+        device.require(row['front_bn'] == result['front_bn'], 'Front-end DomainBN audit differs from completion')
     if fit is not None:
         from transfer.p4_three_arm_review import fitting_evidence
 

@@ -1,0 +1,81 @@
+{
+  "schema": "m4s2_class_risk_review_v1",
+  "original": "Issue #135; NUM-2 #143; WP04/WP06 §19.5/§19.7",
+  "scope": "retrospective read of sealed confusion counts and original train/dev validation receipts; no model or label/query payload",
+  "frozen_manifest_sha256": "7469ebb2553dd6566f196936d641f8e3ed3ea5eb486a3d46e65efb36bc1139f8",
+  "scenes": {
+    "paviaU": 9,
+    "xuzhou": 9,
+    "whu-honghu": 22
+  },
+  "seeds": [
+    64,
+    512,
+    2048
+  ],
+  "focus": {
+    "paviaU": 4,
+    "whu-honghu": 5
+  },
+  "rival_rule": "Two rivals with largest absolute pooled FP32 net change among off-diagonals for residual-primary minus residual-three-head, descending absolute count / increasing class ID. Keep directions, per-seed denominators, and reverse rows.",
+  "historical_factorial": [
+    "none-legacy_three_heads",
+    "none-primary_only",
+    "x_residual-legacy_three_heads",
+    "x_residual-primary_only"
+  ],
+  "effects": {
+    "supervision_without_residual": [
+      -1,
+      1,
+      0,
+      0
+    ],
+    "supervision_with_residual": [
+      0,
+      0,
+      -1,
+      1
+    ],
+    "residual_with_three_heads": [
+      -1,
+      0,
+      1,
+      0
+    ],
+    "residual_with_primary_only": [
+      0,
+      -1,
+      0,
+      1
+    ],
+    "interaction": [
+      1,
+      -1,
+      -1,
+      1
+    ],
+    "combined_vs_base": [
+      -1,
+      0,
+      0,
+      1
+    ]
+  },
+  "train_development_separation": "archived train and val keep fixed role identities; use only same registered validation split/head/seed within comparisons; no trained score for unused auxiliary heads; final archived FP32/FP64 separate.",
+  "window": {
+    "signal_consecutive_events": 3,
+    "common_seed_support": 2,
+    "tail_length": 5,
+    "bound": "only common clock events strictly before each seed's earliest original selected arm; missing/inadequate cells are unevaluable",
+    "warning": "Strictly negative recall delta for every event of window and in at least two seeds at same complete window; observation only, no tuning, nominate no checkpoint.",
+    "min_validation_points": 1,
+    "interpretation": "emit denominators and one-error resolution; windows average per-event rate differences, do not pool repeated points"
+  },
+  "gate": {
+    "source": "original registered M4-S2 gate; replay on original validation selections only",
+    "thresholds": "read sealed launch; preserve <=25 train-point eligibility and -2 pp floor. Freeze scope before opening individual archives.",
+    "abstain": "missing registered seed, unknown head or insufficient authorized class support are unevaluable; retain both full/n and supported/nonzero scores"
+  },
+  "scope_limit": "The focus classes were known from published final summary before this retrospective review. Historical replay gives evidence only, not an independently tested detector, checkpoint change, qualifying independent test or release promotion."
+}

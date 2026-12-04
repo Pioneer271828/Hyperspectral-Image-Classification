@@ -27,8 +27,8 @@ CLASSES = 22
 STRIDE = {'mode': 'uniform_stride', 'stride': 2, 'offset': 0}
 
 
-def fixture(root, *, classes=CLASSES):
-    plan = make_tile_plan((96, 96), tile_size=32, gap=2)
+def fixture(root, *, classes=CLASSES, shape=(96, 96)):
+    plan = make_tile_plan(shape, tile_size=32, gap=2)
     focus, left, right, *_ = [tile for tile in plan['tiles'] if tile['partition'] == 'train']
     y0, y1, x0, x1 = focus['box']
     cut = (x0 + x1 - plan['gap']) // 2

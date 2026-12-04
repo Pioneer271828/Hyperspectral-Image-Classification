@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from math import isfinite
+from threading import Lock
 from time import perf_counter
 
 import numpy as np
@@ -13,6 +14,7 @@ from research_runtime import tensor_hash
 from transfer.curriculum_training import CurriculumRun
 from transfer.development_training import development_counts, sparse_labels, validate
 from transfer.g3_training import state_hash
+from transfer.native_live_slots import NativeLiveSlots, validate_policy, verify_device
 from transfer.native_support import NativeSupportModel, bank_digest, make_selector, native_forward
 
 
@@ -24,7 +26,8 @@ class NativeSupportRun(CurriculumRun):
     FORMAT = "vca-native-regional-run-v2"
     FAILURE_FORMAT = "vca-native-regional-failure-v2"
 
-    def __init__(self, baseline, scene, record, *, trial, selector_seed, bank, donor=None, **kwargs):
+    def __init__(self, baseline, scene, record, *, trial, selector_seed, bank, donor=None,
+                 live=None, **kwargs):
         validate_source(baseline)
         validate(record, scene.plan)
         if (any(kwargs.get(name) is not None for name in ("policy", "expected_policy_hash",
@@ -42,8 +45,16 @@ class NativeSupportRun(CurriculumRun):
         self.train = {}
         self.devval = {}
         self.donor = None if donor is None else deepcopy(donor)
+        self.live = deepcopy(live)
+        self.device = torch.device("cpu")
+        self._execution_lock = Lock()
         source = NativeSupportModel.initialize(baseline, selector_seed)
         plan = kwargs["plan"]
+        if live is not None:
+            validate_policy(live, plan.updates)
+            if donor is not None or trial["mode"] != "local":
+                raise ValueError("Live refresh excludes the historical donor and schedule")
+            self.device = verify_device(live["device"])
         expected = set(map(str, plan.to_dict()["sampler"]["tile_ids"])) | {
             str(role["id"]) for role in record["roles"] if role["role"] == "devval"}
         if set(bank) != expected:
@@ -56,8 +67,10 @@ class NativeSupportRun(CurriculumRun):
                     or context["role"] != roles[key]["role"]
                     or identity["block_input"] != tensor_hash(torch.from_numpy(scene.cube[tile_slice(roles[key])].copy()))):
                 raise ValueError("Bank source, observation or role differs")
-            selector = make_selector(entry, trial, trial["support_seed"])
-            if selector.schedule.updates != plan.updates:
+            selector = (make_selector(entry, trial, trial["support_seed"]) if live is None else
+                        NativeLiveSlots(entry, live, trial["support_seed"], plan.updates))
+            updates = selector.schedule.updates if live is None else selector.updates
+            if updates != plan.updates:
                 raise ValueError("Context budget differs from exposure")
             if roles[key]["role"] == "devval":
                 self.devval[key] = selector
@@ -84,18 +97,63 @@ class NativeSupportRun(CurriculumRun):
 
     def _validate_model(self, model):
         if (type(model) is not NativeSupportModel or any(
-                v.device.type != "cpu" or v.dtype != torch.float32 or not torch.isfinite(v).all()
+                v.device not in (torch.device("cpu"), self.device) or v.dtype != torch.float32 or not torch.isfinite(v).all()
                 for v in model.state_dict().values())):
             raise ValueError("Native runner requires an FP32 CPU model")
 
+    def _place_model(self, model):
+        return model.to(self.device)
+
+    def _loss_device(self):
+        return self.device.type
+
     def _contract_extensions(self):
-        return {"regional_support": dict(baseline=self.baseline_hash, bank=self.bank_hash, trial=self.trial,
+        extensions = {"regional_support": dict(baseline=self.baseline_hash, bank=self.bank_hash, trial=self.trial,
             scorer_seed=self.selector_seed, parameters=self.added, validation="fixed_step_zero",
             donor=self.donor, original_values="current_native_a0")}
+        if self.live is not None:
+            arithmetic = "native_cpu_fp32"
+            if self.device.type == "cuda":
+                from transfer.p4_runtime_device import CUDA_FP64_WEIGHT
+
+                arithmetic = CUDA_FP64_WEIGHT
+            extensions.update(live_regional_support=self.live, native_arithmetic=arithmetic,
+                              device=f"{self.device.type}_fp32")
+        return extensions
 
     def _check_extensions(self):
         if self.baseline_hash != state_hash(self.baseline) or self.spec["regional_support"] != self._contract_extensions()["regional_support"]:
             raise ValueError("Native support initialization or contract changed")
+        if self.live is not None:
+            if self.spec["live_regional_support"] != self.live:
+                raise ValueError("Live refresh contract changed")
+            latest = {str(row["tile_id"]): row["support"]["snapshot"] for row in self.history}
+            for tile, selector in self.train.items():
+                snapshot = selector.snapshot()
+                if snapshot != latest.get(tile, snapshot) or (tile not in latest and snapshot["step"]):
+                    raise ValueError("Active per-tile support differs from authenticated history")
+            if any(selector.step or selector.epoch for selector in self.devval.values()):
+                raise ValueError("Validation changed its fixed local support")
+
+    def step(self):
+        if self.live is None:
+            return super().step()
+        if not self._execution_lock.acquire(blocking=False):
+            raise ValueError("A live native training step is already running")
+        try:
+            if self.device.type == "cpu":
+                return super().step()
+            with torch.random.fork_rng(devices=[self.device.index]):
+                before = torch.cuda.get_rng_state(self.device)
+                row = super().step()
+                if not torch.equal(before, torch.cuda.get_rng_state(self.device)):
+                    self.failed = True
+                    self.failure = dict(type="ValueError", message="Unregistered CUDA random draw",
+                                        attempted_step=self.completed)
+                    raise ValueError("Unregistered CUDA random draw")
+                return row
+        finally:
+            self._execution_lock.release()
 
     def selector_at(self, key, step):
         if key in self.fixed:
@@ -106,6 +164,15 @@ class NativeSupportRun(CurriculumRun):
 
     def _training_forward(self, tile, step, extra):
         key = str(tile["id"])
+        if self.live is not None:
+            selector = self.train[key]
+            previous = selector.cost.copy()
+            output, frame = native_forward(self.model, self.scene, tile, selector=selector,
+                                           timing=self.timings, training_step=step)
+            for name, elapsed in selector.cost.items():
+                self.timings.setdefault(name, []).append(elapsed - previous[name])
+            output[-1]["regional_support"] = frame["trace"]
+            return output
         started = perf_counter()
         active = self.fixed[key] if key in self.fixed else self.train[key]
         previous = active.cost.copy()
@@ -167,9 +234,15 @@ class NativeSupportRun(CurriculumRun):
         return {"support", "scorers", "train_probabilities"}
 
     def _validate_history_extensions(self, row):
-        selector = self.selector_at(str(row["tile_id"]), row["step"])
         trace = row["support"]
-        if (trace["snapshot"] != selector.snapshot() or trace["stage2_nnz"] != len(selector.selected)
+        if self.live is None:
+            selector = self.selector_at(str(row["tile_id"]), row["step"])
+            expected_nnz = len(selector.selected)
+        else:
+            selector = self.train[str(row["tile_id"])]
+            selector.replay(row["step"], trace["snapshot"], trace["refresh"])
+            expected_nnz = selector.base._nnz()
+        if (trace["snapshot"] != selector.snapshot() or trace["stage2_nnz"] != expected_nnz
                 or trace["q_nnz"] < selector.n or trace["a0_nnz"] < selector.n
                 or len(row["train_probabilities"]) != 3 or set(row["scorers"]) != self.added.keys()):
             raise ValueError("Registered support trajectory differs")
@@ -182,7 +255,8 @@ class NativeSupportRun(CurriculumRun):
 
     @classmethod
     def load(cls, baseline, scene, record, path, *, plan, trial, selector_seed,
-             expected_sha256, expected_contract_hash, bank, donor=None):
+             expected_sha256, expected_contract_hash, bank, donor=None, live=None):
         return super().load(baseline, scene, record, path, plan=plan, policy=None,
                             expected_sha256=expected_sha256, expected_contract_hash=expected_contract_hash,
-                            constructor_kwargs=dict(trial=trial, selector_seed=selector_seed, bank=bank, donor=donor))
+                            constructor_kwargs=dict(trial=trial, selector_seed=selector_seed, bank=bank,
+                                                    donor=donor, live=live))

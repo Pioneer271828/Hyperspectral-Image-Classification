@@ -293,7 +293,7 @@ def prepare(parent, parent_sha, prior, prior_sha, out, code, *, protocol, gpus, 
             fit_pins[str(fit_reference)] = three_arm.LONG_PREFLIGHT_SHA
         if fit['release'] is not None:
             fit_pins.update(three_arm.release_pins(fit['release'], code, gpus,
-                                                  qualification_pins, fit['execution']))
+                                                  qualification_pins, fit['execution'], variant=fit['variant']))
         device.require(all(len(raw['validation']['labels']) == 5*fit['classes'] for raw, _ in releases.values()),
                        'Declared fitting class count differs from the released labels')
     floor_path = reg['exposure']['floor']
@@ -359,7 +359,7 @@ def prepare(parent, parent_sha, prior, prior_sha, out, code, *, protocol, gpus, 
         three_arm.check_observations(conditions)
         if fit_reference is not None:
             reference = read_pinned(fit_reference, three_arm.LONG_PREFLIGHT_SHA)
-            three_arm.check_reference(reg, cases, evidence, conditions, reference)
+            three_arm.check_reference(reg, cases, evidence, conditions, reference, variant=fit['variant'])
     elif purpose not in PAIRED:
         for index in range(len(reg['cases'])):
             fresh = [r['initialization']['base_initial_state_sha256'] for r in cases if r['index'] == index and r['arm'] == 'none']
@@ -444,10 +444,11 @@ def load(path, sha, code, *, check_files=True):
             reference = frozen['fit_reference']
             fit_pins[reference] = three_arm.LONG_PREFLIGHT_SHA
             three_arm.check_reference(reg, frozen['cases'], frozen['exposure'], frozen['observation_diagnostics'],
-                                      read_pinned(Path(reference), three_arm.LONG_PREFLIGHT_SHA))
+                                      read_pinned(Path(reference), three_arm.LONG_PREFLIGHT_SHA), variant=fit['variant'])
             if fit['release'] is not None:
                 fit_pins.update(three_arm.release_pins(fit['release'], code, frozen['gpus'],
-                                                     {p: pins[p] for p in quals.values()}, fit['execution']))
+                                                     {p: pins[p] for p in quals.values()}, fit['execution'],
+                                                     variant=fit['variant']))
         else:
             device.require(frozen['fit_reference'] is None
                            and (not quals or frozen['operator_geometry']['geometry_sha256'] == REAL_GEOMETRY),

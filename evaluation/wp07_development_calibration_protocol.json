@@ -1,0 +1,25 @@
+{
+  "schema": "wp07_development_calibration_v1",
+  "role": "devval",
+  "confidence_bin_edges": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
+  "bins": "left closed, right open; final bin includes 1",
+  "high_confidence_error": 0.8,
+  "nll_floor": 1e-8,
+  "probability_bounds": [0.0, 1.0],
+  "max_row_sum_error": 2e-6,
+  "multiclass_brier": "sum over class columns, then average over original source points",
+  "argmax": "first maximum on the original one-based class axis",
+  "comparisons": {
+    "scale100_training": "all 360 accepted existing trained-arm rows, per scene, factor, band and head",
+    "scale100_conditions": "fixed versus archived original for each full development endpoint; representative negative blocks and descriptor permutation reported separately",
+    "scale16_radius": "all 18 accepted existing rows, retaining selected-step and training identity",
+    "legacy_focus": "all permitted historical XuZhou and HongHu focus probability panels; same model, factor and band for frozen policy pair, same model, factor and policy for band pair",
+    "fine16_attribution": "use the historical learned, same-weights mean, and independently trained mean probabilities when provenance and release can be verified, in their own protocol"
+  },
+  "analysis_unit": "original released point within each endpoint; coarse-cell duplicates retain the same predicted vector but distinct source points",
+  "repeats": "three model seeds on the same spatial release are descriptive replicates; summarize within protocol, scene, factor, band, head and comparison only",
+  "empty_bin": "zero support with null accuracy and confidence",
+  "score_change_resolution": 1e-12,
+  "selection": "reuse original selected checkpoints; do not fit or rank new models",
+  "access": "only already accepted fixed development release and archived probabilities; no forwards, updates, query or raw labels"
+}

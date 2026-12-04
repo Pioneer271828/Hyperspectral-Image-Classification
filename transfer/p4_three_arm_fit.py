@@ -13,7 +13,7 @@ from transfer import p4_three_arm_contract as contract, p4_three_arm_review
 
 def prepare(parent, prior, out, execution, code, *, variant='real', classes=None, gpus=(), qualifications=(),
             reference=None, release=None):
-    synthetic = variant != 'real'
+    synthetic = not contract.real_variant(variant)
     fit = contract.contract(variant, classes)
     destination = batch.sibling(execution, parent)
     device.require(destination != Path(out).resolve() and not destination.exists(),
@@ -31,13 +31,15 @@ def prepare(parent, prior, out, execution, code, *, variant='real', classes=None
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='mode', required=True)
-    prep = modes.add_parser('prepare', help='Freeze the real 9-case preflight or an approved launch')
+    prep = modes.add_parser('prepare', help='Freeze a real preflight or an approved launch')
     for key in ('parent', 'prior', 'reference', 'registration-dir', 'execution-dir'):
         prep.add_argument('--' + key, type=Path, required=True)
     prep.add_argument('--gpus', required=True, nargs='+')
     prep.add_argument('--qualification', required=True, type=Path, action='append')
     prep.add_argument('--release', type=Path)
     prep.add_argument('--release-sha256')
+    prep.add_argument('--front-domainbn', action='store_true',
+                      help='Register the separate 720-step front-end DomainBN comparison')
     run = modes.add_parser('run')
     run.add_argument('--resume', action='store_true')
     accept = modes.add_parser('accept')
@@ -49,6 +51,16 @@ def main():
     review.add_argument('--acceptance', required=True, type=Path)
     review.add_argument('--acceptance-sha256', required=True)
     review.add_argument('--out', required=True, type=Path)
+    freeze = modes.add_parser('freeze-independent', help='Pin all six actual step-120 states before opening labels')
+    for key in ('scope', 'acceptance', 'window'):
+        freeze.add_argument('--' + key, required=True, type=Path)
+        freeze.add_argument('--' + key + '-sha256', required=True)
+    freeze.add_argument('--execution-dir', required=True, type=Path)
+    freeze.add_argument('--out', required=True, type=Path)
+    confirm = modes.add_parser('score-independent', help='Score the separately approved independent roster')
+    for key in ('freeze', 'labels'):
+        confirm.add_argument('--' + key, required=True, type=Path)
+        confirm.add_argument('--' + key + '-sha256', required=True)
     for mode in modes.choices.values():
         mode.add_argument('--expected-commit', required=True)
     args = parser.parse_args()
@@ -60,7 +72,19 @@ def main():
                        'Provide the separately reviewed fitting release and hash together')
         release = ({'path': str(args.release.resolve()), 'sha256': args.release_sha256} if args.release else None)
         path = prepare(args.parent, args.prior, args.registration_dir, args.execution_dir, code,
+                       variant='front_bn_real' if args.front_domainbn else 'real',
                        reference=args.reference, gpus=args.gpus, qualifications=args.qualification, release=release)
+    elif args.mode in ('freeze-independent', 'score-independent'):
+        from transfer import p4_front_bn_confirmation as confirmation
+
+        def linked(key):
+            return confirmation.pin(getattr(args, key), getattr(args, key + '_sha256'))
+
+        if args.mode == 'freeze-independent':
+            path = confirmation.freeze(linked('scope'), args.execution_dir, linked('acceptance'),
+                                       linked('window'), args.out, code)
+        else:
+            path = confirmation.score(linked('freeze'), linked('labels'), code)
     else:
         scope, _ = registration.load(args.scope, args.scope_sha256, code)
         device.require(scope.get('purpose') == contract.PURPOSE, 'Expected the three-arm fitting scope')

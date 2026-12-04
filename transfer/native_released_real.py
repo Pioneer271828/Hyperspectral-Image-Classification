@@ -11,6 +11,7 @@ from transfer.development_bank_training import _initial
 from transfer.development_block_probe import VIEWS
 from transfer.development_blocks import read_pin
 from transfer.g3_training import state_hash
+from transfer.native_development_calibration import PROTOCOL as CALIBRATION
 from transfer.native_released_points import LOSS, MODE, bind, scores
 from transfer.native_released_preflight import BANK_ROOTS, SCHEMA, open_bank, target_head_baseline
 from transfer.native_released_training import COMPARISONS, PAVIA_COMPARISONS, PAVIA_DESIGN
@@ -26,6 +27,8 @@ ENGINEERING_RELEASE = "wp07_native_released_fixture_release_v1"
 
 
 DUTY = "wp07_native_released_duties_v1"
+FIXED_RADIUS_DESIGN = "wp07_xuzhou_scale16_paired_radius_v1"
+FIXED_RADII = {"radius1": 1, "radius2": 2}
 DUTY_COMPARISONS = ((1, "off"), *((factor, arm) for factor in (2, 4) for arm in
                     ("off", "fixed", "mean", "content", "metadata", "joint", "cnn_content", "graph_content", "constant_joint")))
 
@@ -35,6 +38,8 @@ def comparisons(design):
         return PAVIA_COMPARISONS
     if design == DUTY:
         return DUTY_COMPARISONS
+    if design == FIXED_RADIUS_DESIGN:
+        return tuple((1, arm) for arm in FIXED_RADII)
     if design is None:
         return COMPARISONS
     raise ValueError("Unknown released comparison design")
@@ -61,6 +66,13 @@ def registered_case(receipt, case_id, *, engineering):
     if (case_id != f"{scene}/{seed}/{factor}/{arm}" or (factor, arm) not in comparisons(design)
             or seed not in (64, 512, 2048)):
         raise ValueError("Released case is outside its registered design")
+    if design == FIXED_RADIUS_DESIGN:
+        if scene != "xuzhou" or receipt.get("graph_scale") != 16:
+            raise ValueError("The fixed-radius protocol requires the Xuzhou scale-16 release")
+        if not engineering:
+            from transfer.wp07_fixed_radius_registration import validate_real_draft
+
+            validate_real_draft(receipt)
     return case
 
 
@@ -83,7 +95,7 @@ class ReleasedBankValidation:
                 or (self._bank.release.profile == "synthetic") != self.engineering):
             raise ValueError("Approved draft differs from the original bank authority")
         self.classes = self._bank.release.classes
-        self.graph_scale = 50 if self.design == PAVIA_DESIGN else 100
+        self.graph_scale = {PAVIA_DESIGN: 50, FIXED_RADIUS_DESIGN: 16}.get(self.design, 100)
         self._case = deepcopy(case)
         self._views = {(row["role"], row["tile"], row["band"], row["factor"]): deepcopy(row) for row in receipt["views"]}
         self._point_set = deepcopy(receipt["point_set"])
@@ -113,6 +125,12 @@ class ReleasedBankValidation:
 
     @staticmethod
     def model_factory(baseline, arm, seed):
+        if arm in FIXED_RADII:
+            from transfer.multiscale_training import MultiscaleTrial
+
+            model = MultiscaleTrial(graph_multiscale="fixed", graph_radius=FIXED_RADII[arm]).initialize(baseline, seed)
+            model.backbone.adapter.cache_attention = False
+            return model.eval()
         return initialize(baseline, "joint" if arm == "constant_joint" else arm, seed)
 
     def selection_condition(self, actual, spec):
@@ -146,6 +164,32 @@ class ReleasedBankValidation:
     def stage_evidence(self, actual):
         return {"historical_observation": self._historical_observation(actual.receipt)}
 
+    def validate_history(self, spec, packet):
+        for validation in packet["validation"]:
+            rows = validation["rows"]
+            if len(rows) != len(spec["validation"]) or any(
+                    any(row[key] != value for key, value in event.items())
+                    for row, event in zip(rows, spec["validation"], strict=True)):
+                raise ValueError("Real sparse checkpoint validation roster changed")
+            count = sum(row["scores"]["fused"]["count"] for row in rows)
+            if (count <= 0 or validation["fused_nll"] !=
+                    sum(row["scores"]["fused"]["nll_sum"] for row in rows) / count):
+                raise ValueError("Real sparse checkpoint validation denominator or loss changed")
+        for role, records in (("devtrain", packet["history"]),
+                              ("devval", [row for event in packet["validation"] for row in event["rows"]])):
+            for row in records:
+                reference = self._views[role, row["tile"], row["band"], row["factor"]]
+                historical = reference["released"]
+                if (row["released"] != historical or row["area"] != historical["unknown_pixels"] + historical["points"]
+                        or row.get("historical_observation") != reference["observation"] or row["graph"]["q_shape"][0]
+                        != int(np.prod(reference["grid"]))
+                        or (role == "devtrain" and row["supervised_area"] != historical["points"])):
+                    raise ValueError("Real sparse checkpoint exposure changed")
+                if role == "devval" and any(score["count"] != historical["points"]
+                        or (not score["count"] and score["nll_sum"] != 0) for score in row["scores"].values()):
+                    raise ValueError("Real sparse checkpoint released score count changed")
+
+
 
 class RealReleasedRun(ReleasedBankValidation):
     """Construct only after a separate approval pins one preflight case and destination."""
@@ -169,10 +213,18 @@ class RealReleasedRun(ReleasedBankValidation):
                     "physical_uuid": approval.get("physical_uuid"), "protocol": approval.get("protocol"),
                     "route": approval.get("route"),
                     "raw_gt_authorized": False, "query_authorized": False}
+        if "development_calibration" in approval:
+            expected["development_calibration"] = CALIBRATION
         uuid = expected["physical_uuid"]
         if (approval != expected or expected["route"] not in ("full", "split") or (uuid is not None and (type(uuid) is not str or p4.UUID.fullmatch(uuid) is None))
                 or expected["protocol"] != (p4.CPU if uuid is None else p4.CUDA_FP64_WEIGHT)):
             raise ValueError("Real sparse execution approval does not bind this source, case or budget")
+        if not engineering and receipt.get("design") == FIXED_RADIUS_DESIGN and uuid != receipt["paired_device"]:
+            raise ValueError("Both fixed-radius arms require the preregistered physical GPU")
+        if not engineering and receipt.get("design") == FIXED_RADIUS_DESIGN:
+            from transfer.wp07_fixed_radius_registration import validate_parent
+
+            validate_parent(root, receipt)
         super().__init__(root, receipt, case, intake=intake)
         self.physical_uuid = uuid
         self.route = expected["route"]
@@ -183,6 +235,7 @@ class RealReleasedRun(ReleasedBankValidation):
         self._root = root
         self._producer = code["commit"]
         self._source_hash = code["source_hash"]
+        self.development_calibration = expected.get("development_calibration")
 
     def contract(self, classes, seed, arm, factor, producer, *, numeric=None):
         code = code_snapshot()
@@ -210,6 +263,8 @@ class RealReleasedRun(ReleasedBankValidation):
         initial = self.model_factory(model, arm, seed + 7321)
         extra = {"registered_graph_scale": self.graph_scale, "design": self.design,
                  "selector_input": "control_descriptor" if arm == "constant_joint" else "missing"} if self.design else {}
+        if self.development_calibration is not None:
+            extra["development_calibration"] = self.development_calibration
         return {"format": FORMAT, "producer": producer, "classes": classes, "seed": seed, "arm": arm,
                 "factor": factor, "supervision": MODE, "objective": LOSS, "training": train, "validation": val,
                 "steps": steps, "prefix": self._case["events"][1], "events": self._case["events"],
@@ -219,31 +274,6 @@ class RealReleasedRun(ReleasedBankValidation):
                 "bank": self._bank.pin, "point_set": self._point_set, "preflight": self._preflight,
                 "release": self._release, "route": self.route, "destination": str(self._destination), "source_state": state_hash(model),
                 **extra}
-
-    def validate_history(self, spec, packet):
-        for validation in packet["validation"]:
-            rows = validation["rows"]
-            if len(rows) != len(spec["validation"]) or any(
-                    any(row[key] != value for key, value in event.items())
-                    for row, event in zip(rows, spec["validation"], strict=True)):
-                raise ValueError("Real sparse checkpoint validation roster changed")
-            count = sum(row["scores"]["fused"]["count"] for row in rows)
-            if (count <= 0 or validation["fused_nll"] !=
-                    sum(row["scores"]["fused"]["nll_sum"] for row in rows) / count):
-                raise ValueError("Real sparse checkpoint validation denominator or loss changed")
-        for role, records in (("devtrain", packet["history"]),
-                              ("devval", [row for event in packet["validation"] for row in event["rows"]])):
-            for row in records:
-                reference = self._views[role, row["tile"], row["band"], row["factor"]]
-                historical = reference["released"]
-                if (row["released"] != historical or row["area"] != historical["unknown_pixels"] + historical["points"]
-                        or row.get("historical_observation") != reference["observation"] or row["graph"]["q_shape"][0]
-                        != int(np.prod(reference["grid"]))
-                        or (role == "devtrain" and row["supervised_area"] != historical["points"])):
-                    raise ValueError("Real sparse checkpoint exposure changed")
-                if role == "devval" and any(score["count"] != historical["points"]
-                        or (not score["count"] and score["nll_sum"] != 0) for score in row["scores"].values()):
-                    raise ValueError("Real sparse checkpoint released score count changed")
 
     def check_destination(self, path):
         path = Path(path)

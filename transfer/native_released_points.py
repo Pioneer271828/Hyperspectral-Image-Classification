@@ -100,7 +100,7 @@ def bind(actual, row, producer, role, *, synthetic_labels=None):
                           Targets(hist, actual.lattice.areas(), False), ident["sha256"])
 
 
-def scores(output, released, *, detailed):
+def scores(output, released, *, detailed, observe_probabilities=None):
     hist = released.histogram
     classes = hist.shape[1]
     truth = np.asarray([label-1 for _, label in released.points], dtype=np.int64)
@@ -125,4 +125,6 @@ def scores(output, released, *, detailed):
                        point_prediction_sha256=array_hash(probs[released.cells]),
                        independence_unit="original_spatial_block")
         result[name] = row
+        if observe_probabilities is not None:
+            observe_probabilities(name, probs, row)
     return result

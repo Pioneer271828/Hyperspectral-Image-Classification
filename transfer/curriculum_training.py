@@ -70,6 +70,8 @@ class CurriculumRun:
     def _evaluate(self, model): return evaluate_validation(model, self.scene, self.record)
     def _training_forward(self, tile, step, extra): return _forward(self.model, self.scene, tile, **extra)
     def _backward(self, loss): loss.backward()
+    def _place_model(self, model): return model
+    def _loss_device(self): return 'cpu'
 
     def _restore_model(self, state):
         ref = self.model.state_dict()
@@ -117,7 +119,7 @@ class CurriculumRun:
             if policy.to_dict()['updates'] != self.plan.updates: raise ValueError('Curriculum/exposure budget mismatch')
         self.source, self.scene, self.record = source, scene, deepcopy(record)
         self.policy = None if policy is None else SampleCurriculum(policy.to_dict())
-        self.model = deepcopy(source).requires_grad_(True).eval()
+        self.model = self._place_model(deepcopy(source).requires_grad_(True).eval())
         self.model.backbone.adapter.clear_attention_cache()
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=lr, betas=(.9, .999), eps=1e-8,
                                           weight_decay=0., amsgrad=False)
@@ -214,7 +216,8 @@ class CurriculumRun:
                     self.scene, self.record, tile, phase='training', step=n))
                 outputs = self._training_forward(tile, n, extra)
                 loss = curriculum_loss(outputs, self.scene, self.record, tile, policy=self.policy,
-                                       step=None if self.policy is None else n, class_balance=True)['total']
+                                       step=None if self.policy is None else n, class_balance=True,
+                                       device_type=self._loss_device())['total']
                 if not torch.isfinite(loss): raise ValueError('Nonfinite loss')
                 self._backward(loss)
                 names, gradient = [], dict.fromkeys(('adapter', 'cnn', 'graph', 'heads'), 0.)

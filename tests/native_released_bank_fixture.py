@@ -90,7 +90,8 @@ def fixture(root, code, *, design=None):
             "scene": scene, "objective": LOSS, "bank": bank_pin, "point_set": point_set, "design": design,
             "prior_production": prior, "views": views,
             "draft": {"cases": cases, "authorized_for_training": False},
-            **({"graph_scale": 50} if paviau else {})})
+            **({"graph_scale": 50} if paviau else
+               {"graph_scale": 16} if design == real.FIXED_RADIUS_DESIGN else {})})
     def open_fixture(authorized, scene):
         if authorized != root:
             raise ValueError("Wrong authorized fixture location")

@@ -1,7 +1,7 @@
 """Versioned development observations with immutable, resumable block publication."""
 
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import io
 import json
 import os
@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from loadData.observation_sampling import BandMetadata, sample, subset_statistics
+from loadData.observation_sampling import BandMetadata, _apply, sample, subset_statistics
 from loadData.spatial_protocol import PartitionObservation, validate_statistics
 from model.research_config import canonical_json, digest
 from research_runtime import external_directory
@@ -394,22 +394,23 @@ class Bank:
             self._role_row(role, tile_id)
         return (self._materialize(self._role_row(role, i), condition) for i in tiles)
 
-    def materialize(self, row, condition):
+    def materialize(self, row, condition, *, retained_positions=None):
         expected = self._role_row(row["role"], row["id"])
         if canonical_json(expected) != canonical_json(row):
             raise ValueError("Observation escapes its registered bank context")
-        return self._materialize(expected, deepcopy(condition))
+        return self._materialize(expected, deepcopy(condition), retained_positions=retained_positions)
 
     def observation_row(self, role, tile):
         return deepcopy({k: v for k, v in self._role_row(role, tile).items() if k != "samples"})
 
-    def observe(self, row, condition):
+    def observe(self, row, condition, *, retained_positions=None):
         expected = self.observation_row(row["role"], row["id"])
         if canonical_json(expected) != canonical_json(row):
             raise ValueError("Observation escapes its registered bank context")
-        return self._materialize(expected, deepcopy(condition), observation_only=True)
+        return self._materialize(expected, deepcopy(condition), observation_only=True,
+                                 retained_positions=retained_positions)
 
-    def _materialize(self, authority, condition, *, observation_only=False):
+    def _materialize(self, authority, condition, *, observation_only=False, retained_positions=None):
         row = deepcopy(authority)
         entry = self._members[row["id"]]
         release = self._release
@@ -422,22 +423,34 @@ class Bank:
         yy, xx = np.mgrid[y0:y1, x0:x1]
         coords = np.stack((yy / max(release.shape[0] - 1, 1), xx / max(release.shape[1] - 1, 1)), -1).astype(np.float32)
         ids = yy * release.shape[1] + xx
-        if row["representation"] == "raw_fp32":
-            low, high = (np.asarray(release.statistics[key], dtype=np.float32) for key in ("minimum", "maximum"))
-            values = (block - low) / np.where(high > low, high - low, 1)
-        else:
-            values = block
-        for array in (values, coords, ids):
+        for array in (coords, ids):
             array.setflags(write=False)
-        original = PartitionObservation(tile["partition"], values, coords, ids, release.plan_hash)
+        original = PartitionObservation(tile["partition"], block, coords, ids, release.plan_hash)
         observed, selection = sample(original, release.bands, condition)
         stats = subset_statistics(release.statistics, release.bands, selection)
-        actual = np.ascontiguousarray(block[:, :, selection["selected_positions"]])
-        actual.setflags(write=False)
+        offered = observed.observation.spectral
+        if retained_positions is None:
+            visible_stats = stats
+        else:
+            # Keep the original offered-view provenance for existing receipts.
+            # Only the retained columns proceed to normalization and the model.
+            local = {source: i for i, source in enumerate(selection["selected_positions"])}
+            if any(position not in local for position in retained_positions):
+                raise ValueError("Explicit retained positions exceed the offered spectral view")
+            columns = tuple(local[position] for position in retained_positions)
+            observed = _apply(observed.observation, observed.bands, columns)
+            visible_stats = {**stats, "band_ids": list(observed.bands.band_ids),
+                             **{key: [stats[key][i] for i in columns] for key in ("minimum", "maximum")}}
+        actual = observed.observation.spectral
+        if row["representation"] == "raw_fp32":
+            low, high = (np.asarray(visible_stats[key], dtype=np.float32) for key in ("minimum", "maximum"))
+            values = (actual - low) / np.where(high > low, high - low, 1)
+            values.setflags(write=False)
+            observed = replace(observed, observation=replace(observed.observation, spectral=values))
         scene = Scene(release.scene, BlockCube(release.shape, tile, actual), plan, observed.bands,
-                      release.classes, stats)
+                      release.classes, visible_stats)
         context = dict(bank=self._pin["sha256"], tile=row["id"], role=row["role"], box=row["box"],
-            source=release.source["shared_state"], raw=array_hash(actual), normalized=array_hash(observed.observation.spectral),
+            source=release.source["shared_state"], raw=array_hash(offered), normalized=array_hash(observed.observation.spectral),
             original=entry["content"]["array_sha256"], coordinates=array_hash(coords), ids=array_hash(ids),
             band_order=observed.bands.fingerprint, positions=selection["selected_positions"], statistics=stats,
             representation=row["representation"])

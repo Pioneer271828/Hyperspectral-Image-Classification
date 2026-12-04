@@ -1,14 +1,20 @@
 {
   "schema_version": 1,
-  "as_of": "2026-11-20",
+  "as_of": "2026-11-30",
   "issue": 463,
-  "development_branch": "codex/f-drive-primary",
+  "development_branch": "codex/wp05-b-joint-integration-20261130",
   "main_repair_branch": "codex/issue-167-main-cache-repair",
-  "main_snapshot": "465526c643d03c4ce11dc14a1f68dbf7c79b343d",
+  "main_snapshot": "54c6cb0bf0f45c1d04a8cf0bcd43434d3ac87b6c",
   "main_merge": "reviewed_batches_merged",
   "ci_runner": "registration_required",
   "real_training_started_by_this_task": false,
   "required_ancestors": {
+    "wp12_joint_sealed_parent": "1e61930de8691b18121cd2f3461366fe7d94d62d",
+    "wp05_honghu_front_domainbn_fixed_endpoint": "541c8d03078c283b345c324a0aa6ecdb6acd20b7",
+    "wp12_joint_second_batch_base": "1bee69ef0b566d1a9df9af91aaaa849687ad4dde",
+    "wp01_wp03_wp07_engineering": "0f8c9c332a11d2507e3b0073ad24584f372e6d41",
+    "wp04_wp12_graph_auxiliary_and_risk": "14cfb85ae0ebe636c43d2aa6819636f917133c36",
+    "wp05_wp12_honghu_fitting_and_trajectory": "0cc1d373c3be044ef0edb39c0c1dd29d9718ce87",
     "wp12_support_head_provenance_candidate": "1ad34d1ab8baec153d8580ba74517d21dd0f4ed0",
     "wp12_classification_cost_main_review_candidate": "6559cba3a8f5239df7fc41185be79420562693ad",
     "wp05_wp06_support_head_deployment_candidate": "9102a9632e13c688d68739019936c571fc243612",
@@ -30,7 +36,16 @@
     "tool_integration": "1c40f249e2277a4356d63c8e8db35d6aa9282791",
     "native_coverage_release_candidate": "7f319f2146185575fc96287a44bdbbde091f0c16",
     "wp12_unified_real_candidate": "11a95837a1dbcbe01218a7847553503f231afeaf",
-    "wp11_deployment_cost_candidate": "e5020e3ef1665802472f60f4875ca4622df44e51"
+    "wp11_deployment_cost_candidate": "e5020e3ef1665802472f60f4875ca4622df44e51",
+    "current_development_primary": "a339ce8d7e5f0a600363b1a8826b96d8a16ae794",
+    "wp12_frozen54_review": "d3b65ce2e2e8b6aa4539ddac9915071f456ec5a1",
+    "wp12_reviewed_decoded_cache": "c7a6afbd02030bce195b32753869d401863a19c3",
+    "wp04_comparable_development": "5319c5e0159bc79a4449a6a1925c3edc8e8e1c22",
+    "m3_slic_candidate": "4ff44b1393b0b0b1a5fc3e27f65501e686f10879",
+    "wp11_partition_device_candidate": "ac3759bc31b54edc96e965e4c6025bc9c24724d1",
+    "wp10_guarded_deployment_candidate": "7b30f0aea1b929c89801559479cbbe3716001964",
+    "wp09_source_threshold_candidate": "22b40e3c9d5e1792c983d07d27e6938eb1bf349b",
+    "wp11_wp12_public_cli_candidate": "ea4b0f845c831180744a6af2ab991aa9648375f0"
   },
   "frozen_runtime_reference": "8289e227275eabbafbb1eaea75cf4d6b0c1e8580",
   "frozen_runtime_paths": [
@@ -54,9 +69,63 @@
     "tests/test_monitoring_probes.py",
     "tests/test_monitoring_interventions.py",
     "evaluation/g4_target.py",
-    "evaluation/g4_target_verification.py"
+    "evaluation/g4_target_verification.py",
+    "inference/wp11_frozen_deployment.py",
+    "inference/wp10_precision_deployment.py",
+    "evaluation/wp09_registered_workflow.py",
+    "scripts/ingest_wp12_wp04.py",
+    "tests/test_integrated_deployment_cli.py"
   ],
   "modules": [
+    {
+      "id": "WP12 联合封版候补",
+      "state": "第二批基线上的三路代码已整合，供主审验收",
+      "evidence": "共同基线 1bee69ef，纳入已审三路 0f8c9c33、14cfb85a、0cc1d373。公开精度索引保持默认旧表与可选洪湖表，逐类风险和独立开发窗有各自消费入口。",
+      "remaining": "本联合候选仅本地保管，未推送、未提交公开 PR、未合并。真实训练和数据放行另议，既有 main 交付记录按各原批次。",
+      "report": "research/reports/WP12_完整配对精度与部署成本主线审阅_20261120.md"
+    },
+    {
+      "id": "WP05 洪湖三臂完整拟合与 WP12 历史索引",
+      "state": "真实历史开发结果可复算，条件调制原假设未获支持",
+      "evidence": "#470 为同一历史开发划分、三种子三臂九例，各真实更新 1,500 步，全部按首次最低融合 NLL 选择第 30 步。五种原主要视图 OA 与 AA 三臂均为 5.6970%，条件调制净收益未通过；每类分母为 5。",
+      "remaining": "不能替代独立确认。原真值与未发布逐点概率保持封存，新尺度、空间、训练和独立评分均需另行准入。",
+      "report": "research/reports/WP05_洪湖前端DomainBN固定末态与独立确认_20261130.md"
+    },
+    {
+      "id": "WP05 洪湖前端 DomainBN 固定 120 步独立确认",
+      "state": "六例可选训练及固定末态同窗评分工程通过，真实 720 步未测",
+      "evidence": "已整合 541c8d03。合成 CPU 720 更新、22 类每类 50 点、108 组三头指标独立复算；原生 v4 同卡增量合成 96 步。已有真结果与新合成回执按不同协议进入 WP12 可选索引。",
+      "remaining": "真实执行仍须独立签发、现源码生产设备资格及持久空间。独立窗至少 1,100 个唯一点并证明空间隔离。真实 NLL、OA 及第 15、21、22 类召回保护尚无结果。",
+      "report": "research/reports/WP05_洪湖前端DomainBN固定末态与独立确认_20261130.md"
+    },
+    {
+      "id": "WP04 图辅助监督、原联合逐类风险与 WP12 独立窗",
+      "state": "真实历史风险已核，九例独立窗工程可用，真实开发窗待发布",
+      "evidence": "同残差的仅融合监督下，洪湖第 5 类三个种子均退化，PaviaU 第 4 类方向不一致。既有 121 步图辅助对照平均低于仅融合。合成九例宏 OA 可升而最差类门槛失败。",
+      "remaining": "真实三景须由保管方核准独立物理窗、充分逐类分母及对应训练选步发布。独立窗评分和正式 query 使用不同角色。",
+      "report": "docs/references/wp12-graph-aux-development.json"
+    },
+    {
+      "id": "WP01 课程顺序、WP03 冻结读出与 WP07 开发概率",
+      "state": "历史消费与可选合成评价已集成，结果限既有开发范围",
+      "evidence": "旧课程 18 对缺严格等曝光异序配对。冻结读出通过原 CPU 容差，7/18 逐类保护仍失败。WP07 已获准向量仅覆盖旧子集，合成开关累积三头 NLL、Brier、固定分箱及逐类统计。",
+      "remaining": "WP07 原 114 例完整概率重放、WP03 独立强对照与 WP01 真等曝光对照均需原角色、授权和持久空间。未启动真实前向或优化。",
+      "report": "research/reports/WP01_WP06_WP12_真实样本观测课程组合验收_20261113.md"
+    },
+    {
+      "id": "WP12 真实三景解码缓存暖态受控对照",
+      "state": "GPU3 三景真实暖态均达既定门槛，独立复算通过，具备复审资格",
+      "evidence": "027b3833c1b8aa49ea632adf0c8e9bf06e59e9d9，原三景同权重与无标签输入36对72次加12暖身，三头分数及判决逐次一致。原buffered到cache的p50为642→179、918→246、2723→677毫秒；CUDA峰值逐景相同。审计92b93b852abba46243a89875710015602c2e77154287a0bde7483b0221b3e572。",
+      "remaining": "原buffered生产默认保留，真实结果限GPU3、CPU核24及已登记暖态。已有CPU徐州波动与洪湖RSS负项保留；真实优化、新冷态及标签访问为零。",
+      "report": "research/reports/WP12_真实三景解码缓存暖态受控对照_20261122.md"
+    },
+    {
+      "id": "WP12 已验证解码观测暖态复用",
+      "state": "工程通过，GPU3三景均达既有暖态门槛；CPU徐州波动、洪湖RSS未通过",
+      "evidence": "d06989200083495ff8b0762e4f709d0f11e0ccc7，授权LXC合成三景CPU/GPU3暖态72对144次，加24暖身；同设备三头分数与决策逐次一致。GPU3 p50 658→170、932→251、2632→628毫秒，峰值显存逐景一致。相关回归24通过、2跳过，仓库检查通过。",
+      "remaining": "工程夹具不等于真实部署；CPU负项保留，原默认buffered。真实暖态须独立新登记，冷态未测。真实优化、原GT与封存query为零。",
+      "report": "research/reports/WP12_已验证解码观测暖态复用_20261122.md"
+    },
     {
       "id": "WP12 冻结 54 冷暖端到端实测",
       "state": "GPU3 真实 54 例冷暖测量及原时间线独审完成",
@@ -107,9 +176,9 @@
     },
     {
       "id": "WP05/WP06/WP12 洪湖 P4 活动登记与同点复盘",
-      "state": "现有真实 10/20 独审完成并接入同点复盘，GPU4 剩余批准等待资源",
-      "evidence": "冻结迁移批准已核实，两槽登记互斥。GPU6 原 1,200 步与 490 份工件保留，4,620 次实际同点头对照零改判。类 15/21 每头 0/5，含同块最近异类错分、原选步、逐类与成本。PaviaU 39 例、徐州 8 臂按各自真实发布范围登记。CPU 20 项和迁移接口兼容负例通过。",
-      "remaining": "登记 GPU4 空闲约 3,208 MiB，低于 12,288 MiB 门槛。余下 10 例 1,200 步未启动。原归属保留，尚无 20 例合并接受，独立确认、13,500 与 180,000 步继续等待原前置。本轮真实优化和模型前向为 0。",
+      "state": "原P4短测20/20已完成，按实际接管链读取，WP12可选索引可核对",
+      "evidence": "GPU6保留原1200步，GPU0正式接管完成1200步，原GPU4空路径只是旧批准。四组84项同点头对照、9240头点次零改判，类15/21每头0/5。原排程沿当前所有者、接管签发和阶段回执判定，锁活动或证据不完整时无可派发缺项。",
+      "remaining": "原P4短测无余项。四组只在各自K、初始化和物理卡内比较；独立确认和采用结论仍未发布。#470长训练和DomainBN工程按各自协议保留。",
       "report": "research/reports/WP05_WP06_WP12_洪湖P4剩余登记与同点科学复盘_20261120.md",
       "chat_report": "2026-11-20 第十五包洪湖P4迁移准入与科学复盘"
     },
@@ -659,6 +728,20 @@
       "remaining": "验证显存路径与数值一致性，登记后处理恢复。真实全54接受、复盘和同协议评分待完成。",
       "report": "research/reports/G4LightTrainvalReview_训练复盘与评分前置验收_20261107.md",
       "chat_report": "本聊天2026-11-07 Issue249训练复盘工程与异常进度。"
+    },
+    {
+      "id": "WP03 Issue505 新登记全54正式冻结评价",
+      "state": "独审完成，原冻结模型54/54正式评价完成，两项主比较均不通过",
+      "evidence": "原训练81000步，原2例与续跑52例独审，候选入口及旧回归14项通过。97098e3574997025f9245be83e2b710066b43776按独立批准在GPU0一次评分退出0，新更新0；正式回执0705c6991168598d4c41410e94a0be987017fe157db3e712886f13e483088c2c。",
+      "remaining": "原预登记结果仅用于正式报告，逐例结果隔离留容器；旧249失败单列。该测试集退出开发与调参，原批不重训。",
+      "report": "research/reports/WP03_Issue505正式负结果与开发短测归档_20261122.md"
+    },
+    {
+      "id": "WP03 Issue505 BN对齐与VCA低学习率开发短测",
+      "state": "两项三景单种子121步配对已验收，保留负结果，未扩大训练",
+      "evidence": "固定K10/V5与模型种子64。BN重估新增726步，低LR新增363步并复用旧组363步；平均融合OA 50.91%→55.08%与52.86%。徐州类6答对2/5→0/5与1/5；洪湖11/12/14融合均0/5。开发线未使用封存结果。",
+      "remaining": "单种子、每类5点限制；BN重估增加成本，低LR同卡异时成本仅描述。跨批成本不用于选型，不用测试集继续挑学习率。",
+      "report": "research/reports/WP03_Issue505正式负结果与开发短测归档_20261122.md"
     },
     {
       "id": "MON持续窗口与条件保护",
@@ -1668,9 +1751,9 @@
     {
       "id": "WP05 P4 物理 UUID 独立资源与三臂前置",
       "state": "真实独立队列已提交1200/2400步，GPU6的10/20例通过独立复算",
-      "evidence": "PR475。生产worker冻结3a6381。CPU两队列20例2400合成步，完结重入0，故障时另一worker保留60步。主审接受6f59b7a637478804ff9a47cb8acef596f93d9d54的490文件原十例保留链与15项最小回归及合并拒绝工程。读原独审30bafc44496bff71174a789e1b15b53f7cdcd581637396933a115be6e4c67e2a和冻结轨迹，十臂均在第30步选中，同组五臂三头OA和逐类召回相同，新增优化和前向0。两条路径仅用于恢复验证。WP12归档增量：270→135偶数列，活跃臂57个锚点无回退，8个实例194参数参与，4620次同点分数全部变化、0改类，4602次满足原赢家差大于最大分数变化两倍的充分条件。",
-      "remaining": "GPU6独立槽10/10、1200/1200完成，原GPU1两组10例仍0/1200。9de32c37f77826675a59884cd1f1ffa494458278 的 GPU4 单卡串行两组五臂、1200 步已有批准且本轮复核有效。GPU1和GPU4未达原显存门槛，均未续跑。GPU3通过生产算术数值资格，同卡9类合成60+2/120步后待资源，22类未启，只有未签署的串行范围草案。13500和180000暂停。",
-      "report": "research/reports/WP05_WP06_WP12_洪湖P4资源复核与决策归因_20261120.md",
+      "evidence": "PR475。生产worker冻结3a6381。CPU两队列20例2400合成步，完结重入0，故障时另一worker保留60步。主审接受6f59b7a637478804ff9a47cb8acef596f93d9d54的490文件原十例保留链与15项最小回归及合并拒绝工程。读原独审30bafc44496bff71174a789e1b15b53f7cdcd581637396933a115be6e4c67e2a和冻结轨迹，十臂均在第30步选中，同组五臂三头OA和逐类召回相同，新增优化和前向0。两条路径仅用于恢复验证。",
+      "remaining": "GPU6独立槽10/10、1200/1200完成，原GPU1两组10例仍0/1200。9de32c37f77826675a59884cd1f1ffa494458278已封存GPU4单卡串行新登记。仍为两组完整五臂、单物理槽1200步，复用GPU4完整资格。原双卡登记模式有效。真实发布待审核，接管未发生。13500和180000暂停。",
+      "report": "research/reports/WP05_WP07_WP12_短训练与释放点生产验收_20261114.md",
       "chat_report": "外部报告更正版在授权容器 runs/wp05-honghu-fit-existing-ten-erratum01/review.md，包SHA-256 90ca34f0818c724431e365aa05ddfa3ca02e74d807e6a1d2ad2e1ca243a3f34a。GPU4串行scope与待审release位于 runs/wp05-resource-migration-serial-control01。"
     },
     {
@@ -1921,10 +2004,66 @@
       "evidence": "127训练、41开发验证块，各角色9类各5点。真实生产初态13配置各82视图含48空视图，两带各45点，三头逐点复算与预检一致。39例合成走生产全程和分段共312步，完成重入0；WP12接入合成审计并保有旧表。",
       "remaining": "早期 GPU3 69% 资源拒绝保留。后续落盘的 factor4/joint 连续 4 步、分段 2+2 步和完成态零更新经第十四包只读逐位验收。后续签收的真实 39 例 2340 步见第十五包按原已发布开发点复核，独立确认、可信物理轴与完整研究待验。",
       "report": "research/reports/WP02_WP05_WP07_WP12_PaviaU固定空间发布与原生接入_20261118.md"
+    },
+    {
+      "id": "WP04 → WP12 徐州开发对照",
+      "state": "12 与 24 步同点开发证据接入联合分类索引，待主审",
+      "evidence": "冻结 5319c5e0 的七协议和 96 个原案例另保留。新增六例经 12+12 同卡恢复、144 次优化、两次首步显存失败零更新及六归档回读。每预算复用同一批45点。融合 G2C 在两预算均3/3种子改善。24步中种子2048第5类4/5→1/5、第6类0/5→1/5。六归档112172672字节，旧86000000字节是准入估计。",
+      "remaining": "只支持同点短期持续性。独立空间重复、留出确认与其他等容量对照仍待。训练源和旧表保留。",
+      "report": "research/reports/WP12_开发候选整合与版本边界_20261127.md"
+    },
+    {
+      "id": "M3/WP11 冻结分区、延迟加载与设备",
+      "state": "已验工程实现接入候选，待主审",
+      "evidence": "保留原生分区默认；可选固定网格和 scikit-image 0.25.2 SLIC，原分支有 GPU 同卡与回退证据",
+      "remaining": "独立标签辖区、阈值确认和跨场景评价仍待准入",
+      "report": "research/reports/WP12_开发候选整合与版本边界_20261127.md"
+    },
+    {
+      "id": "WP10 共享精度部署入口",
+      "state": "已验部署实现接入候选，待主审",
+      "evidence": "默认 FP32、CPU 单层整数可用、GPU FP32 回退、低秩稠密保护与洪湖保留全通道",
+      "remaining": "更大独立评价和硬件收益待验证",
+      "report": "research/reports/WP12_开发候选整合与版本边界_20261127.md"
+    },
+    {
+      "id": "WP09 固定源阈值与 WP12 发布恢复",
+      "state": "合成工程通过的源码接入候选，待主审",
+      "evidence": "原分支 24 合成流与两阶段冻结发布、逐类和开集分母；历史 PaviaU 无标签回执仅复核顺序与开销",
+      "remaining": "主审确认真实源支持、源验证及独立已知/未知评价；真实遗忘、开集精度与新训练待准入",
+      "report": "research/reports/WP12_开发候选整合与版本边界_20261127.md"
+    },
+    {
+      "id": "WP12 开发候选整合",
+      "state": "A/B 联合版经审，本地候选待发布",
+      "evidence": "6bf262b7585fa0101f855749a3281450c3d3a73e。封存基线双次恢复；LXC CPU 1738 通过、52 跳过、0 失败；WP02、WP07、WP09、WP10 和 WP11 跨入口及同卡 FP32/INT8 通过",
+      "remaining": "公开草稿 PR #542 仍对应 b106be1d 的既有版本。对应独立真实评价及专用 CI 注册仍待",
+      "report": "research/reports/WP12_开发候选整合与版本边界_20261127.md"
+    },
+    {
+      "id": "WP02/WP05/WP12 三景空间与支持比较准入",
+      "state": "本地历史实件验收，独立开发角色待发放",
+      "evidence": "三景 12 份支持发布。512/2048 的 K1 嵌套各自 K5；每景四份复用同一 V5。徐州和 PaviaU 两份 K5 点不重合，洪湖重合 2 点及第 21 类同父块。10854 条支持侧预测逐类重算，独立空间计分为 0",
+      "remaining": "需合法的未曝光地理父块、缓冲依据和完整逐类标签；几何分配不赋予发布或真实训练权限",
+      "report": "research/reports/WP12_开发候选整合与版本边界_20261127.md"
+    },
+    {
+      "id": "WP06/WP08 PaviaU 严格固定图对照",
+      "state": "负结果经审，本地候选",
+      "evidence": "a50693ae18a46ecba9eb679546f98e558ae497c3。1278 个原定曝光中 177 匹配、1101 无严格替代，四臂不同掩码 24。保留历史 26 个验证不匹配；无真实优化",
+      "remaining": "完整同预算四臂重训需要事前可行的新对照合同和独立授权，沿用旧全分母",
+      "report": "research/reports/WP06MatchedRetraining_等预算固定图重训与恢复工程验收_20261110.md"
+    },
+    {
+      "id": "WP06 长程传播与中继宽度",
+      "state": "受控合成结果经审，本地候选",
+      "evidence": "cb2b9a15bdebef254d73dedcfa66cead805059a2。三种子配对中，四跳局部 36/72，接回可达中继 72/72；同权重减中继降低源雅可比，正确数仍 72/72。保留预登记有限差分 23 个 ReLU 换区偏离",
+      "remaining": "真实场景的作用、独立小类和成本待验，合成可达性不升级为真实收益",
+      "report": "research/reports/WP05_WP06_WP07_WP12_长程信号与故障恢复验收_20261114.md"
     }
   ],
   "primary_workspace": "F:/E2E_VCA",
-  "execution_state": "wp11_deployment_cost_candidate_pending_review_wp05_long_training_paused",
+  "execution_state": "local_reviewed_candidates_and_development_admission_no_research_training",
   "long_training_policy": "2026-11-06用户继续授权按两份计划逐模块推进和自主登记长训练，启动前报预算/估时、结束复盘、每模块验收后在本聊天报告；模块搭建/一般测试/独立验收/冻结评价在正常工作回合连续完成；仅已启动的真实长训练使用定时值守，批次完成或失败后停止本批次定时值守，在最后一次唤醒的当前回合承接验收/诊断和下一依赖；下一已登记长训练实际启动才重新启用值守，短测不启用。2026-11-07用户指定真实训练使用2～3张卡。长训练启动后定时任务值守，正常工作回合继续模块搭建、改进和测试。2026-11-08用户要求暂缓长训练，继续按既有清单完成模块搭建和测试。 2026-11-10用户要求完成当前Issue333后停止新模块，按两份技术文档汇报已完成/未完成、剩余搭建测试计划及现有指标；未收到新的恢复指令前不启动下一模块或训练。 2026-11-10随后用户明确恢复按WP01—WP12连续推进，模块交付后继续；真实长训练另行登记预算/估时并实际启动后交给定时值守。本轮Issue335先补CUR登记/恢复CLI，尚未启动真实长训练。",
   "main_merge_evidence": [
     {

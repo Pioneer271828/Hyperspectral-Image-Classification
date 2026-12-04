@@ -119,13 +119,14 @@ def input_key(classes,role,event):
 
 
 @contextmanager
-def arithmetic(protocol, uuid=None, *, inputs=None):
+def arithmetic(protocol, uuid=None, *, inputs=None, enforce_resource_thresholds=True):
     if protocol not in (p4.CPU,p4.CUDA_FP64_WEIGHT):
         raise ValueError("Native numerical execution requires a registered P4 protocol")
     before = settings()
     calls = Counter(adaptive_avg_pool2d=0,sparse_mm=0)
     try:
-        with p4.arithmetic(protocol,uuid,kernel_calls=calls) as numeric:
+        resource = {} if enforce_resource_thresholds else {"enforce_resource_thresholds": False}
+        with p4.arithmetic(protocol,uuid,kernel_calls=calls, **resource) as numeric:
             numeric = dict(numeric, numpy=np.__version__, python=sys.version.split()[0],
                            p4_arithmetic_sha256=hash_file(p4.__file__),
                            input_roster=None if inputs is None else digest(inputs))

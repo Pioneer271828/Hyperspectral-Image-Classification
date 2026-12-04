@@ -9,7 +9,7 @@ import torch
 
 from research_runtime import hash_file
 from transfer import development_block_custody as prior, p4_guarded, p4_spatial, registered_development as transport
-from transfer.development_bank import BankRelease, _row_key
+from transfer.development_bank import Bank, BankRelease, _row_key
 from transfer.development_blocks import SCENES, inside, read_pin
 from transfer.development_mat import open_guarded
 from transfer.g3_training import state_hash
@@ -21,6 +21,7 @@ class Intake:
     baseline: torch.nn.Module
     read: object
     protected: tuple
+    published_bank: Bank | None = None
 
 
 def _samples(shape, tiles, groups):
@@ -128,8 +129,8 @@ PAVIA_OBSERVATION = ("wp09-online-tta-preparation01/legacy/provenance.json",
                      "ee6d050a1ac186399ce8dc994a6124f30f166c768b374c33729fbb14ce143f71")
 
 
-def pavia(root):
-    status = prior.pavia_status(root)
+def pavia(root, *, check_image_format=True):
+    status = prior.pavia_status(root, check_image_format=check_image_format)
     shape, classes = SCENES["paviaU"]
     plan, labels, stats = [prior._json(status[name], root) for name in (
         "role_plan", "label_release", "training_statistics")]
@@ -184,12 +185,18 @@ PROVIDERS = {"xuzhou": xuzhou, "whu-honghu": honghu, "paviaU": pavia}
 
 def protect(intake):
     pins = {item["path"]: item["sha256"] for item in intake.protected}
-    for row in intake.release.rows:
-        if row["origin"] is not None:
-            pin = row["origin"]
-            if pin["path"] in pins and pins[pin["path"]] != pin["sha256"]:
-                raise ValueError("Bank origin references conflicting hashes")
-            pins[pin["path"]] = pin["sha256"]
+    if intake.published_bank is None:
+        for row in intake.release.rows:
+            if row["origin"] is not None:
+                pin = row["origin"]
+                if pin["path"] in pins and pins[pin["path"]] != pin["sha256"]:
+                    raise ValueError("Bank origin references conflicting hashes")
+                pins[pin["path"]] = pin["sha256"]
+    else:
+        published = intake.published_bank
+        if published.identity != intake.release.identity():
+            raise ValueError("Published bank protection references another development authority")
+        published.verify_authority(published.pin)
     if any(hash_file(path) != sha for path, sha in pins.items()):
         raise ValueError("Original input changed")
     return len(pins)

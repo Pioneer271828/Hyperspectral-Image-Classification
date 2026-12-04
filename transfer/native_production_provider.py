@@ -23,7 +23,7 @@ class ProductionProvider:
     scores = staticmethod(scores)
 
     def __init__(self, root, bank, roles, *, axis, config, source, seed, budget, producer, approval=None,
-                 delivered_axis=False):
+                 delivered_axis=False, read_only=False):
         bank.verify_authority(bank.pin)
         self.root, self.bank, self.roles = root, bank, deepcopy(roles)
         require(set(roles) == {"support", "calibration", "evaluation"} and roles["support"] and roles["calibration"],
@@ -33,7 +33,8 @@ class ProductionProvider:
         self.is_synthetic = bank.release.profile == "synthetic"
         self.scene, self.classes = bank.release.scene, bank.release.classes
         self.approval = approval
-        require(self.is_synthetic == (approval is None),
+        self.read_only = read_only
+        require((read_only and approval is None) or (not read_only and self.is_synthetic == (approval is None)),
                 "A real production provider needs separate signed case approval")
         require((self.axis == bank.release.bands.band_ids if delivered_axis else
                  self.axis == tuple(sorted(set(self.axis))) and set(bank.release.bands.band_ids).issubset(self.axis)),
@@ -76,14 +77,24 @@ class ProductionProvider:
         return actual, labels, targets
 
     def materialize(self, role, event, producer):
-        purpose = {"devtrain": "support", "devval": "calibration"}[role]
+        purpose = {"devtrain": "support", "devval": "calibration"}.get(role)
+        require(purpose is not None, "Production input role is outside the development release")
         require(producer == self.producer and event["tile"] in self.roles[purpose]
                 and event["factor"] in (1,2) and event["band"] in (*fixture.VIEWS, "missing"),
                 "Optimizer or selection attempted to consume an unauthorized role or view")
         key = self.key(role, event)
         if key not in self._cache:
             self._cache[key] = self.make_observation(role, event)
-        return self._cache[key]
+        actual, labels, targets = self._cache[key]
+        receipt = actual.verify(producer, role)
+        source = receipt["source"]
+        require((receipt["dataset"], receipt["factor"], source["bank"], source["tile"], source["band_view"]) ==
+                (self.scene, event["factor"], self.bank.pin["sha256"], event["tile"], event["band"])
+                and targets.source == source["samples"]["sha256"]
+                and np.array_equal(labels, np.asarray(targets.points, dtype=np.int64).reshape(-1, 2))
+                and targets.histogram.shape == (receipt["pixels"], self.classes),
+                "Cached observation does not match its requested bank, role, block, factor or spectral view")
+        return actual, labels, targets
 
     def validate_observation(self, spec, actual, labels, targets, event):
         require(self.evidence(actual, labels, targets) == spec["inputs"][self.key(actual.receipt["role"],event)],
@@ -108,9 +119,8 @@ class ProductionProvider:
                     require(all(head["count"] == ref["released"]["points"] for head in row["scores"].values()),
                             "Resumed model selection support differs")
 
-    def contract(self, classes, seed, arm, factor, producer, *, numeric=None):
-        require((classes,seed,arm,factor,producer) == (self.classes,self.seed,self.config.arm,1,self.producer),
-                "Production run parameters differ from case admission")
+    def exposure(self, seed):
+        require(seed == self.seed, "Production exposure seed differs from case admission")
         tiles = self.roles["support"]
         rng = np.random.default_rng(seed)
         train = []
@@ -124,13 +134,22 @@ class ProductionProvider:
         train = train[:self.budget]
         val = [dict(tile=tile, factor=1, band="full", condition="registered")
                for tile in self.roles["calibration"]]
+        return train, val
+
+    def contract(self, classes, seed, arm, factor, producer, *, numeric=None):
+        require(not self.read_only, "Read-only production provider cannot authorize an optimizer")
+        require((classes,seed,arm,factor,producer) == (self.classes,self.seed,self.config.arm,1,self.producer),
+                "Production run parameters differ from case admission")
+        self.bank.verify_authority(self.bank.pin)
+        train, val = self.exposure(seed)
         if self._roster is None:
-            self._roster = {}
+            roster = {}
             for role, events in (("devtrain", train), ("devval",val)):
                 for event in events:
                     key = self.key(role,event)
-                    if key not in self._roster:
-                        self._roster[key] = self.evidence(*self.materialize(role,event,producer))
+                    if key not in roster:
+                        roster[key] = self.evidence(*self.materialize(role,event,producer))
+            self._roster = roster
         base = self.baseline(seed)
         model = self.model_factory(base, arm, seed+7321)
         state = state_hash(model)

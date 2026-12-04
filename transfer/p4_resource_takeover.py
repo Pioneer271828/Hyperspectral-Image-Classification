@@ -58,16 +58,23 @@ def files(record):
     return directory, execution, directory / "original-resource-owner.bytes", directory / "takeover-intent.json"
 
 
-def verify(record, lease):
+def verify_record(record):
+    """Check the durable marker and its archived predecessor without writing."""
     directory, execution, archive, intent = files(record)
-    device.check_inherited_lease(lease.fileno(), execution / ".coordinator.lock")
-    require(archive.is_file() and digest(archive.read_bytes()) == record["prior_owner_sha256"],
+    require(archive.is_file() and not archive.is_symlink()
+            and digest(archive.read_bytes()) == record["prior_owner_sha256"],
             "Archived original owner differs")
-    require(json.loads(intent.read_bytes()) == record, "Takeover intent differs")
+    require(not intent.is_symlink() and json.loads(intent.read_bytes()) == record, "Takeover intent differs")
     owner = execution / "resource-owner.json"
     require(not owner.is_symlink() and owner.read_bytes() == payload(record),
             "Original queue custody has not been transferred or has changed")
     return directory
+
+
+def verify(record, lease):
+    _, execution, _, _ = files(record)
+    device.check_inherited_lease(lease.fileno(), execution / ".coordinator.lock")
+    return verify_record(record)
 
 
 def takeover(record, lease, validate):
