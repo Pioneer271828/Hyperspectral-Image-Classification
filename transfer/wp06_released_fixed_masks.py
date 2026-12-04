@@ -21,12 +21,18 @@ from transfer.g3_training import state_hash
 from transfer.native_released_points import HEADS, LOSS, MODE, scores
 from transfer.native_scale_observation import EDGE_POLICY, forward
 from transfer.p4_runtime_device import CPU, CUDA_FP64_WEIGHT
+from transfer.wp08_compact_journal import FORMAT as COMPACT_FORMAT
 from scripts.audit_paviau_fixed_graph import distance_key
 
 
 PLAN = "wp06_released_fixed_a2_binned_proposal_v1"
 RELEASE = "wp06_released_fixed_a2_binned_approval_v1"
 ENGINEERING = "wp06_fixed_a2_engineering_approval_v1"
+COMPACT_PLAN = "wp06_released_fixed_a2_compact_proposal_v2"
+COMPACT_RELEASE = "wp06_released_fixed_a2_compact_approval_v2"
+COMPACT_ENGINEERING = "wp06_fixed_a2_compact_engineering_approval_v2"
+PLAN_SCHEMAS = (PLAN, COMPACT_PLAN)
+ENGINEERING_SCHEMAS = (ENGINEERING, COMPACT_ENGINEERING)
 CHECKPOINT = "wp06_released_fixed_a2_checkpoint_v1"
 ARMS = ("full","important","low_weight","random_67242","random_67243")
 NORMS = ("retained","fixed_row_mass")
@@ -137,7 +143,7 @@ def capture(model,actual,producer,role,scale,metric="binned"):
     return state,graphs,identity,costs
 
 
-def register(root, roster_pin, code, *, engineering=False, metric="binned"):
+def register(root, roster_pin, code, *, engineering=False, metric="binned", compact=False):
     base = json_pin(root,roster_pin)
     require(base["schema"] in source.BUDGET_SCHEMAS and base["actual_updates"]==0
             and (base["scope"]=="synthetic_engineering") == engineering,"Foreign WP06 observation roster")
@@ -170,16 +176,24 @@ def register(root, roster_pin, code, *, engineering=False, metric="binned"):
                 validation_matched_tiles=sum(r["proof"]["matched"] for r in rows["devval"].values()),
                 timings_seconds=dict(costs))
         bank.verify_authority(bank.pin)
-    return dict(schema=PLAN,scope="synthetic_engineering" if engineering else "released_development",
-                source=roster_pin,producer=code["commit"],source_hash=code["source_hash"],groups=groups,
-                arms=list(ARMS),normalizations=list(NORMS),policy=POLICIES[metric],metric=metric,
-                source_query=False,new_updates=0,summary=summary)
+    payload = dict(schema=COMPACT_PLAN if compact else PLAN,
+                   scope="synthetic_engineering" if engineering else "released_development",
+                   source=roster_pin,producer=code["commit"],source_hash=code["source_hash"],groups=groups,
+                   arms=list(ARMS),normalizations=list(NORMS),policy=POLICIES[metric],metric=metric,
+                   source_query=False,new_updates=0,summary=summary)
+    if compact:
+        payload["journal_format"] = COMPACT_FORMAT
+    return payload
 
 
-def approve(root, plan_pin, release_pin, code, group, destination):
+def approve(root, plan_pin, release_pin, code, group, destination, *, compact=False):
     plan = json_pin(root,plan_pin)
-    require(plan["schema"]==PLAN and plan["producer"]==code["commit"] and plan["source_hash"]==code["source_hash"]
-            and plan["policy"]==POLICIES[plan["metric"]] and plan["arms"]==list(ARMS) and plan["normalizations"]==list(NORMS),
+    is_compact = plan.get("schema") == COMPACT_PLAN
+    require(plan.get("schema") in PLAN_SCHEMAS and is_compact == bool(compact)
+            and ("journal_format" in plan) == is_compact
+            and (not is_compact or plan["journal_format"] == COMPACT_FORMAT)
+            and plan["producer"]==code["commit"] and plan["source_hash"]==code["source_hash"]
+            and plan.get("metric") in POLICIES and plan["policy"]==POLICIES[plan["metric"]] and plan["arms"]==list(ARMS) and plan["normalizations"]==list(NORMS),
             "Foreign fixed mask registration")
     require(release_pin is not None,"Independent WP06 fixed-mask execution release is required")
     release=json_pin(root,release_pin)
@@ -190,9 +204,14 @@ def approve(root, plan_pin, release_pin, code, group, destination):
     if uuid is not None:
         from transfer.p4_runtime_device import UUID
         require(isinstance(uuid,str) and UUID.fullmatch(uuid),"Explicit registered physical GPU required")
-    expected=dict(schema=ENGINEERING if plan["scope"]=="synthetic_engineering" else RELEASE,
-                  decision="approved",producer=code["commit"],plan=plan_pin,group=group,destination=str(destination),
-                  physical_uuid=uuid,query=False,updates=len(item["training"])*len(ARMS)*len(NORMS))
+    engineering = plan["scope"]=="synthetic_engineering"
+    schema = (COMPACT_ENGINEERING if engineering else COMPACT_RELEASE) if is_compact else (
+        ENGINEERING if engineering else RELEASE)
+    expected=dict(schema=schema,decision="approved",producer=code["commit"],plan=plan_pin,group=group,
+                  destination=str(destination),physical_uuid=uuid,query=False,
+                  updates=len(item["training"])*len(ARMS)*len(NORMS))
+    if is_compact:
+        expected["journal_format"] = COMPACT_FORMAT
     require(release==expected,"WP06 fixed mask authority differs")
     return item,release
 
@@ -200,15 +219,16 @@ def approve(root, plan_pin, release_pin, code, group, destination):
 class FixedMaskProvider:
     scores = staticmethod(scores)
 
-    def __init__(self,root,plan,group,code,arm,norm,release,destination):
-        self.item,self.token=approve(root,plan,release,code,group,destination)
+    def __init__(self,root,plan,group,code,arm,norm,release,destination,*,compact=False):
+        self.compact=bool(compact)
+        self.item,self.token=approve(root,plan,release,code,group,destination,compact=self.compact)
         self.producer,self.scene,self.seed=code["commit"],self.item["scene"],self.item["seed"]
         self.arm,self.norm,self.plan,self.release=arm,norm,plan,release
         self.root,self.destination=root,destination
         scope=self.item["scope"]
         self.bank,authority,self.intake=source._open(root,self.scene,scope["engineering_fixture"])
         require(self.bank.pin==scope["bank"] and authority==scope["bank_publication"]
-                and (self.bank.release.profile=="synthetic")==(self.token["schema"]==ENGINEERING),
+                and (self.bank.release.profile=="synthetic")==(self.token["schema"] in ENGINEERING_SCHEMAS),
                 "WP06 observation bank or scope differs")
         self.anchor=self.baseline(self.seed)
         self.capture_cache={}
@@ -234,7 +254,7 @@ class FixedMaskProvider:
             and numeric["physical_uuid"]==self.token["physical_uuid"] and numeric["protocol"]==
                 (CPU if self.token["physical_uuid"] is None else CUDA_FP64_WEIGHT),"WP06 training contract differs")
         self.bank.verify_authority(self.bank.pin)
-        return dict(format=CHECKPOINT,producer=producer,classes=classes,seed=seed,arm=arm,factor=1,
+        spec=dict(format=CHECKPOINT,producer=producer,classes=classes,seed=seed,arm=arm,factor=1,
             supervision=MODE,objective=LOSS,training=self.item["training"],validation=self.item["validation"],
             steps=len(self.item["training"]),prefix=scope["visit_period"],events=scope["clock"],learning_rate=.0001,
             module_seed=seed+7321,rng_seed=seed+15000,initialization=_initial(self.anchor,self.anchor),
@@ -245,6 +265,9 @@ class FixedMaskProvider:
             fixed_a2=dict(arm=arm,normalization=self.norm,plan=self.plan,release=self.release,
                           graph_inventory=digest(self.item["graphs"])),
             destination=str(self.destination))
+        if self.compact:
+            spec["journal_format"]=COMPACT_FORMAT
+        return spec
 
     def materialize(self,role,event,producer):
         require(producer==self.producer and role in self.item["graphs"],"Foreign WP06 observation role")

@@ -1,5 +1,6 @@
 """Prepare, run and audit the separately authorized WP06 fixed-A2 experiment."""
 import argparse
+from errno import EDQUOT, ENOSPC
 import json
 from pathlib import Path
 import sys
@@ -15,30 +16,64 @@ from model.research_config import digest
 from research_runtime import code_snapshot, external_directory, require_frozen_code
 from scripts.run_native_released_points import arithmetic
 from transfer import native_long_run as journal, native_scale_training as training, wp06_released_fixed_masks as masks
+from transfer import wp08_compact_journal as compact_journal
 from transfer.native_coverage_queue import case_lock
 from transfer.wp_paired_structure_run import memory, write_once
 from transfer import registered_development as dev
 
 
-def scope(root,plan,permit,code,group,out):
+def _storage(compact):
+    return compact_journal if compact else journal
+
+
+def _guard_format(place, compact):
+    if compact:
+        require(not any(place.glob("clock-*.pt")),"Legacy and compact checkpoints cannot share an arm")
+    else:
+        require(not any(place.glob("compact-*.json")) and not (place/"objects").exists(),
+                "Legacy and compact checkpoints cannot share an arm")
+
+
+def _last_training(storage, root, row):
+    return row["item"]["training"] if "item" in row else storage.packet(root,row["pin"])["training"]
+
+
+def _committed_bytes(root, place, rows, compact):
+    index_bytes=sum(Path(r["pin"]["path"]).stat().st_size for r in rows)
+    if not compact:
+        return index_bytes,dict(index_bytes=index_bytes,object_bytes=0,unique_objects=0)
+    seen={}
+    for row in rows:
+        manifest=json_pin(root,row["pin"])
+        for ref in manifest["objects"].values():
+            sha=ref["sha256"]
+            if sha not in seen:
+                seen[sha]=(place/"objects"/f"{sha}.z").stat().st_size
+    object_bytes=sum(seen.values())
+    return index_bytes+object_bytes,dict(index_bytes=index_bytes,object_bytes=object_bytes,unique_objects=len(seen))
+
+
+def scope(root,plan,permit,code,group,out,*,compact=False):
     out=external_directory(out)
     require(root in out.parents,"WP06 output must be within the separate authorized root")
-    return out,masks.approve(root,plan,permit,code,group,out)
+    return out,masks.approve(root,plan,permit,code,group,out,compact=compact)
 
 
-def stage(root,plan,permit,code,group,out,arm,norm,phase):
-    out,(case,token)=scope(root,plan,permit,code,group,out)
+def stage(root,plan,permit,code,group,out,arm,norm,phase,*,compact=False):
+    out,(case,token)=scope(root,plan,permit,code,group,out,compact=compact)
     require(arm in masks.ARMS and norm in masks.NORMS and phase in ("prefix","resume","completed","full")
-            and (phase!="full" or token["schema"]==masks.ENGINEERING),"Invalid WP06 stage")
+            and (phase!="full" or token["schema"] in masks.ENGINEERING_SCHEMAS),"Invalid WP06 stage")
+    storage=_storage(compact)
     place=out/norm/arm
     place.parent.mkdir(parents=True,exist_ok=True)
     gpu=token["physical_uuid"]
     with case_lock(place), arithmetic(root,gpu,telemetry_only=bool(gpu)) as execution, journal.drain_on_signal() as drain:
-        provider=masks.FixedMaskProvider(root,plan,group,code,arm,norm,permit,out)
+        provider=masks.FixedMaskProvider(root,plan,group,code,arm,norm,permit,out,compact=compact)
         spec=provider.contract(case["scope"]["classes"],case["seed"],arm,1,code["commit"],numeric=execution.numeric)
+        _guard_format(place,compact)
         registration=write_once(root,place/"registration.json",spec)
         contract=digest(spec)
-        stages=journal.checkpoints(root,place,contract,steps=spec["steps"])
+        stages=storage.checkpoints(root,place,contract,steps=spec["steps"])
         position=stages[-1]["step"] if stages else 0
         require((phase!="resume" or position>=spec["prefix"]) and
                 (phase!="completed" or position==spec["steps"]) and (phase!="full" or not stages),"Wrong WP06 stage")
@@ -54,38 +89,47 @@ def stage(root,plan,permit,code,group,out,arm,norm,phase):
                 return result
             return call
         started=perf_counter()
-        if stages:
-            packet=journal.packet(root,stages[-1]["pin"])["training"]
-            run.restore(packet,position)
-        else:
-            initial=dict(run.timing)
-            run.start()
-            stages.append(journal.append(place,run,None,0,0,contract,initial,"initial",started,cuda_peak=memory(execution)))
-        if phase=="completed":
-            require(training._exact(packet,run.pack()),"WP06 completed re-entry changed exact continuation")
-            receipt=write_once(root,place/"completed.json",dict(registration=registration,checkpoint=stages[-1]["pin"],
-                                                                 cursor=position,updates=0))
-            return dict(updates=0,cursor=position,receipt=receipt)
-        limit=spec["prefix"] if phase=="prefix" else spec["steps"]
         start=position
-        while position<limit and drain["requested"] is None:
-            left=position
-            clock=min(limit,position+16,next(k for k in spec["events"] if k>position))
-            began,prior=perf_counter(),dict(run.timing)
-            memory(execution,reset=True)
-            for event in spec["training"][position:clock]:
-                if drain["requested"]:
+        try:
+            if stages:
+                packet=_last_training(storage,root,stages[-1])
+                run.restore(packet,position)
+            else:
+                initial=dict(run.timing)
+                run.start()
+                stages.append(storage.append(place,run,None,0,0,contract,initial,"initial",started,cuda_peak=memory(execution)))
+            if phase=="completed":
+                require(training._exact(packet,run.pack()),"WP06 completed re-entry changed exact continuation")
+                done=dict(registration=registration,checkpoint=stages[-1]["pin"],cursor=position,updates=0)
+                if compact:
+                    done["journal_format"]=masks.COMPACT_FORMAT
+                receipt=write_once(root,place/"completed.json",done)
+                return dict(updates=0,cursor=position,receipt=receipt)
+            limit=spec["prefix"] if phase=="prefix" else spec["steps"]
+            while position<limit and drain["requested"] is None:
+                left=position
+                clock=min(limit,position+16,next(k for k in spec["events"] if k>position))
+                began,prior=perf_counter(),dict(run.timing)
+                memory(execution,reset=True)
+                for event in spec["training"][position:clock]:
+                    if drain["requested"]:
+                        break
+                    with patch.object(torch.Tensor,"backward",measured("backward_seconds",torch.Tensor.backward)), \
+                            patch.object(run.optimizer,"step",measured("adam_seconds",run.optimizer.step)):
+                        run.update(event)
+                    position=event["step"]
+                if position==left:
                     break
-                with patch.object(torch.Tensor,"backward",measured("backward_seconds",torch.Tensor.backward)), \
-                        patch.object(run.optimizer,"step",measured("adam_seconds",run.optimizer.step)):
-                    run.update(event)
-                position=event["step"]
-            if position==left:
-                break
-            stages.append(journal.append(place,run,stages[-1]["pin"]["sha256"],left,position,contract,prior,"stage",
-                                         began,cuda_peak=memory(execution)))
-        provider.bank.verify_authority(provider.bank.pin)
-        return dict(updates=position-start,cursor=position)
+                stages.append(storage.append(place,run,stages[-1]["pin"]["sha256"],left,position,contract,prior,"stage",
+                                             began,cuda_peak=memory(execution)))
+            provider.bank.verify_authority(provider.bank.pin)
+            return dict(updates=position-start,cursor=position)
+        except OSError as error:
+            if not compact or error.errno not in (ENOSPC,EDQUOT):
+                raise
+            current=storage.checkpoints(root,place,contract,steps=spec["steps"])
+            saved=current[-1]["step"] if current else 0
+            return dict(status="waiting_storage",updates=saved-start,cursor=saved,uncommitted_state_discarded=True)
 
 
 @torch.no_grad()
@@ -127,26 +171,35 @@ def diagnostic(provider, run, events):
 
 
 @torch.no_grad()
-def audit(root,plan,permit,code,group,out):
+def audit(root,plan,permit,code,group,out,*,compact=False):
     from transfer.g3_training import state_hash
 
-    out,(case,token)=scope(root,plan,permit,code,group,out)
+    out,(case,token)=scope(root,plan,permit,code,group,out,compact=compact)
+    storage=_storage(compact)
     results={}
     started=perf_counter()
     for norm in masks.NORMS:
         results[norm]={}
         for arm in masks.ARMS:
             place=out/norm/arm
-            provider=masks.FixedMaskProvider(root,plan,group,code,arm,norm,permit,out)
+            provider=masks.FixedMaskProvider(root,plan,group,code,arm,norm,permit,out,compact=compact)
             gpu=token["physical_uuid"]
             with arithmetic(root,gpu,telemetry_only=bool(gpu)) as numeric:
                 spec=provider.contract(case["scope"]["classes"],case["seed"],arm,1,code["commit"],numeric=numeric.numeric)
+                _guard_format(place,compact)
                 registration=file_pin(place/"registration.json")
                 require(json_pin(root,registration)==spec,"WP06 registration was changed")
-                rows=journal.checkpoints(root,place,digest(spec),steps=spec["steps"],read_all=True)
+                io_stats={}
+                if compact:
+                    rows=storage.checkpoints(root,place,digest(spec),steps=spec["steps"],read_all=True,io_stats=io_stats)
+                else:
+                    rows=storage.checkpoints(root,place,digest(spec),steps=spec["steps"],read_all=True)
+                require(bool(rows),"Missing WP06 checkpoints")
                 completed=json_pin(root,file_pin(place/"completed.json"))
-                require(completed==dict(registration=registration,checkpoint=rows[-1]["pin"],
-                                        cursor=spec["steps"],updates=0),"WP06 completion differs")
+                expected_done=dict(registration=registration,checkpoint=rows[-1]["pin"],cursor=spec["steps"],updates=0)
+                if compact:
+                    expected_done["journal_format"]=masks.COMPACT_FORMAT
+                require(completed==expected_done,"WP06 completion differs")
                 packet=rows[-1]["item"]["training"]
                 run=training.Run(spec,code["commit"],execution=numeric,released=provider)
                 run.restore(packet,spec["steps"])
@@ -169,14 +222,27 @@ def audit(root,plan,permit,code,group,out):
                              confusion=matrix.tolist(),probabilities=digest(probability_hashes),
                              nll=float(sum(r["scores"][name]["nll_sum"] for r in observed["rows"])/matrix.sum()))
                     endpoints[label]=dict(step=step,heads=heads)
+                    if compact:
+                        endpoints[label]["validation_sha256"]=digest(saved)
+                        endpoints[label]["head_probability_sha256"]=digest([r["heads"] for r in observed["rows"]])
                 readout=diagnostic(provider,run,spec["validation"])
-                results[norm][arm]=dict(endpoints=endpoints,diagnostic_last=readout,updates=spec["steps"],reentry=0,
+                total_bytes,breakdown=_committed_bytes(root,place,rows,compact)
+                entry=dict(endpoints=endpoints,diagnostic_last=readout,updates=spec["steps"],reentry=0,
                      a2_trace_sha256=digest([r["graph"]["fixed_a2"] for r in packet["history"]]),
-                     checkpoint_bytes=sum(Path(r["pin"]["path"]).stat().st_size for r in rows),
+                     checkpoint_bytes=total_bytes,
                      stage_cost=[dict(timing=r["timing"],seconds=r["wall_seconds"]) for r in rows])
-    return dev._json_new(out/"independent.json",dict(schema=masks.PLAN,group=group,producer=code["commit"],
-         engineering=token["schema"]==masks.ENGINEERING,query=False,results=results,
-         audit_wall_seconds=perf_counter()-started))
+                if compact:
+                    entry["journal_format"]=masks.COMPACT_FORMAT
+                    entry["lineage"]=[r["pin"] for r in rows]
+                    entry["storage_breakdown"]=breakdown
+                    entry["read_bytes"]=io_stats
+                results[norm][arm]=entry
+    payload=dict(schema=masks.COMPACT_PLAN if compact else masks.PLAN,group=group,producer=code["commit"],
+         engineering=token["schema"] in masks.ENGINEERING_SCHEMAS,query=False,results=results,
+         audit_wall_seconds=perf_counter()-started)
+    if compact:
+        payload["journal_format"]=masks.COMPACT_FORMAT
+    return dev._json_new(out/"independent.json",payload)
 
 
 def pin(pair):
@@ -191,6 +257,7 @@ def main():
     for action in ("prepare","stage","audit"):
         p=sub.add_parser(action)
         p.add_argument("--out",required=True)
+        p.add_argument("--compact-journal",action="store_true")
         if action=="prepare":
             p.add_argument("--roster",nargs=2,required=True)
             p.add_argument("--engineering",action="store_true")
@@ -210,10 +277,10 @@ def main():
     torch.set_num_threads(1)
     root=external_directory(args.runs)
     if args.action=="prepare":
-        result=dev._json_new(external_directory(args.out),masks.register(root,pin(args.roster),code,engineering=args.engineering,metric=args.metric))
+        result=dev._json_new(external_directory(args.out),masks.register(root,pin(args.roster),code,engineering=args.engineering,metric=args.metric,compact=args.compact_journal))
     else:
         work=(root,pin(args.plan),pin(args.approval),code,args.group,args.out)
-        result=stage(*work,args.arm,args.normalization,args.phase) if args.action=="stage" else audit(*work)
+        result=stage(*work,args.arm,args.normalization,args.phase,compact=args.compact_journal) if args.action=="stage" else audit(*work,compact=args.compact_journal)
     print(json.dumps(result))
 
 if __name__=="__main__":
