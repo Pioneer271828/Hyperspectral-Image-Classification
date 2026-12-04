@@ -174,8 +174,10 @@ def _publish_scan(producer, arm, out, seq, *, verify):
 def main():
     if __package__:
         from .wp10_frozen_graph_cache import GRAPH_POLICIES
+        from .wp10_nvml_telemetry import worker_telemetry
     else:
         from wp10_frozen_graph_cache import GRAPH_POLICIES
+        from wp10_nvml_telemetry import worker_telemetry
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-commit", required=True)
@@ -187,9 +189,12 @@ def main():
                         default="budget-fp32")
     parser.add_argument("--session-mode", choices=("per-scan", "resident"), default="per-scan")
     parser.add_argument("--graph-cache", choices=GRAPH_POLICIES, default="rebuild")
+    parser.add_argument("--telemetry", choices=("nvidia-smi", "nvml"), help="Measure the three resident snapshots")
     parser.add_argument("--lease-fd", type=int, help="Inherited shared lease descriptor for a coordinated scan")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.telemetry and args.session_mode != "resident":
+        parser.error("Telemetry comparison requires the resident worker")
     if args.session_mode == "per-scan" and args.arm in ("qat-both", "ternary"):
         parser.error("Use the explicit resident mode to request an unqualified precision")
     if args.graph_cache != "rebuild" and (args.session_mode != "resident" or args.arm in ("qat-both", "ternary")):
@@ -215,15 +220,20 @@ def main():
         verify_checkout(ROOT, args.expected_commit)
         verify_checkout(source, rule["source_commit"])
     count = 0
-    with physical_lease(rule["gpu"], args.lease_fd):
+    with physical_lease(rule["gpu"], args.lease_fd), worker_telemetry(producer, args.telemetry) as samples:
         producer.require_physical_device()
         out.mkdir(mode=0o700)
         emit(dict(event="ready", commit=args.expected_commit, producer=producer.code["commit"], arm=args.arm,
                   startup_ms=elapsed(started), observations_sha256=rule["observations_sha256"], gpu=rule["gpu"],
-                  session_mode=args.session_mode, graph_cache=args.graph_cache))
+                  session_mode=args.session_mode, graph_cache=args.graph_cache,
+                  **({"telemetry": args.telemetry} if samples is not None else {})))
         for line in sys.stdin:
             seq = accept(line, count)
-            emit(dict(event="scan", **publish_scan(runner, args.arm, out, seq, verify=verify_transaction_source)))
+            data = publish_scan(runner, args.arm, out, seq, verify=verify_transaction_source)
+            if samples is not None:
+                data["telemetry_samples"] = list(samples)
+                samples.clear()
+            emit(dict(event="scan", **data))
             count += 1
         producer.require_frozen_code(producer.code)
         verify_checkout(ROOT, args.expected_commit)

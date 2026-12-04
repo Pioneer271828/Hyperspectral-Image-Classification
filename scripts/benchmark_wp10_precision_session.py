@@ -37,7 +37,8 @@ def event(child, name):
 
 
 class Session:
-    def __init__(self, stack, opts, arm, target, rule, lease_fd, *, session_mode="per-scan", graph_cache="rebuild"):
+    def __init__(self, stack, opts, arm, target, rule, lease_fd, *, session_mode="per-scan",
+                 graph_cache="rebuild", telemetry=None):
         self.arm = arm
         self.session_mode = session_mode
         self.graph_cache = graph_cache
@@ -49,9 +50,12 @@ class Session:
             "--producer", str(opts.producer), "--capsule", str(opts.capsule), "--proof-dir", str(opts.proof_dir),
             "--references", str(opts.reference_dir / "reference-hashes.json"), "--arm", arm, "--out", str(target),
             "--lease-fd", str(lease_fd), "--session-mode", session_mode, "--graph-cache", graph_cache,
+            *(["--telemetry", telemetry] if telemetry else []),
         ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0, pass_fds=(lease_fd,)))
         stack.callback(self.kill)
         row = event(self.child, "ready")
+        if row.get("telemetry") != telemetry:
+            raise ValueError("The worker entered a different telemetry backend")
         assert (row["arm"], row["commit"], row["producer"], row["gpu"], row["observations_sha256"]) == (
             arm, opts.expected_commit, rule["source_commit"], rule["gpu"], rule["observations_sha256"])
         if (row["session_mode"], row["graph_cache"]) != (session_mode, graph_cache):
@@ -87,7 +91,8 @@ class Session:
                     staged_ms=data["staged_ms"], verification_ms=data["verification_ms"],
                     transaction_admission_ms=data["transaction_admission_ms"],
                     precommit_source_ms=data["precommit_source_ms"],
-                    head_hashes=data["head_hashes"], original_producer=receipt)
+                    head_hashes=data["head_hashes"], original_producer=receipt,
+                    **({"telemetry_samples": data["telemetry_samples"]} if "telemetry_samples" in data else {}))
 
     def finish(self, scans):
         self.child.stdin.close()
@@ -145,7 +150,7 @@ def main():
     parser.add_argument("--expected-commit", required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resident-comparison", action="store_true")
-    mode.add_argument("--comparison", choices=("precision-residency", "graph-replay"))
+    mode.add_argument("--comparison", choices=("precision-residency", "graph-replay", "telemetry"))
     for name in ("producer", "capsule", "proof-dir", "reference-dir", "out"):
         parser.add_argument("--" + name, required=True, type=Path)
     args = parser.parse_args()
@@ -154,7 +159,16 @@ def main():
     resident = read_json(RESIDENT_PLAN) if args.resident_comparison else None
     if args.comparison is not None:
         registered = read_json(GRAPH_PLAN)
-        resident = dict(registered["schedule"], arms=registered[args.comparison])
+        if args.comparison == "telemetry":
+            # Opposite positions give each pair equal AB/BA order in each four-round cycle.
+            arms = {}
+            for backend in ("nvidia-smi", "nvml"):
+                for label, arm in (("fp32", "budget-fp32"), ("int8", "optimized")):
+                    arms[f"{label}-{backend}"] = dict(arm=arm, session_mode="resident",
+                                                     graph_cache="bounded-frozen", telemetry=backend)
+        else:
+            arms = registered[args.comparison]
+        resident = dict(registered["schedule"], arms=arms)
     if os.environ.get("CUDA_VISIBLE_DEVICES") != rule["gpu"]:
         raise ValueError("Bind the original qualified physical GPU")
     root = external_directory(args.out)
