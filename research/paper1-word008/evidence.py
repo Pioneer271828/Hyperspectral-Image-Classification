@@ -63,8 +63,12 @@ def pro(scan):
     return scan["original_producer"]
 
 
+def resident(scan):
+    return pro(scan).get("resident") or {}
+
+
 def stage(scan, key):
-    return (pro(scan)["resident"] or {}).get("stages_ms", {}).get(key, 0)
+    return resident(scan).get("stages_ms", {}).get(key, 0)
 
 
 def signatures(scan):
@@ -115,7 +119,7 @@ def recompute_wp10(root):
             m.update(entry=entry, exit=exit_, telemetry=entry+exit_,
                      telemetry_pct=100*(entry+exit_)/m["warm_parent_p50_ms"],
                      graph_cache_tensor_bytes=median(
-                         ((pro(r)["resident"] or {}).get("graph_cache") or {}).get("tensor_bytes", 0) for r in w))
+                         (resident(r).get("graph_cache") or {}).get("tensor_bytes", 0) for r in w))
             if name == "graph-replay":
                 for scan in w:
                     observed = pro(scan)["counts"]
@@ -144,7 +148,8 @@ def recompute_wp10(root):
     near(graph["int8-rebuild"]["warm_elapsed_p50_ms"]/graph["int8-reuse"]["warm_elapsed_p50_ms"],
          2.14,"manuscript within-INT8 forward speed",0.005)
     shares = [r["telemetry_pct"] for r in graph.values()]
-    require(round(min(shares)/5)*5==55 and round(max(shares)/5)*5==65, "manuscript telemetry band")
+    near(min(shares),50.7,"manuscript lower telemetry share",0.05)
+    near(max(shares),60.2,"manuscript upper telemetry share",0.05)
     audit = read(root / "resident-audit.json")
     protection = rows(root / "v5-protection.csv")
     require(audit["commit"] == WP10 and audit["protections"] == len(protection) == 81

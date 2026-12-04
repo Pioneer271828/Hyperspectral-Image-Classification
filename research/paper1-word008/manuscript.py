@@ -6,14 +6,14 @@ ABSTRACT = (
     "We study region-relative pixel residuals and auxiliary supervision in a hyperspectral pixel–region classifier. "
     "The residual and an unconstrained projection of the same regional context represent the same linear function family. "
     "Under fused-only supervision in the historical three-scene experiment, the residual increased equal-scene test "
-    "overall accuracy by 0.6951 ± 0.1010 percentage points (mean ± sample SD, three paired model seeds). The gain reversed "
+    "overall accuracy by [[formula]] percentage points (mean ± sample SD, three paired model seeds). The gain reversed "
     "when HongHu was omitted. An exact-capacity pointwise comparison on the checkpoint-selection development role gave "
     "+0.4206 points for the residual, while Pavia University class 3 lost 3.0303 points of recall and failed the "
     "prespecified protection criterion. A separate Pavia University fixed-graph retraining study completed 4,500 "
     "updates across 30 matched arms. Preferential deletion of high-weight edges produced no consistent fused accuracy "
     "loss on 45 shared development points or the 33 directly reached points. In a five-tile Xuzhou deployment study, "
     "cached INT8 forward latency was 110.75 ms versus 237.02 ms with INT8 graph rebuilding. Device telemetry accounted "
-    "for 55%–65% of full-transaction latency. Evidence is limited to the frozen transductive roles, the released "
+    "for 50.7%–60.2% of full-transaction latency by arm. Evidence is limited to the frozen transductive roles, the released "
     "development bank and the authenticated deployment capsule."
 )
 
@@ -42,7 +42,7 @@ DISCUSSION = (
     "decisions while leaving the CNN unchanged. Pavia University fixed-graph retraining supplies a real development "
     "contrast whose fused endpoint is largely tied across matched deletion arms at 150 updates. These experiments "
     "vary support under different objectives, layouts and model states from the S2 residual comparison. The historical "
-    "J2 boundary analysis found a HongHu width-one fused boundary effect of −0.60 ± 1.37 pp and had no eligible "
+    "J2 boundary analysis found a HongHu width-one fused boundary effect of [[formula]] pp and had no eligible "
     "Pavia University boundary pixels under its sparse-label rule. Unlabeled zero cannot serve as background. The "
     "results support no universal boundary-restoration mechanism. [M,G,D,Z]"
 )
@@ -89,9 +89,9 @@ WP10 = (
     "151.54 ms in FP32 and 159.78 ms in INT8 to zero, with 427,820 B of cache tensors and 35.76–37.21 ms of graph "
     "validation. INT8 forward fell from 237.02 to 110.75 ms (2.14×). Warm INT8 reuse took 1,209.98 ms per full "
     "transaction and was +73.35 ms slower at the paired median versus FP32 rebuilding (4/12 wins). Two entry and one "
-    "exit nvidia-smi calls account for about 55%–65% of the warm graph arms’ median full transaction. Table H3 sums "
-    "the separate entry and exit medians before dividing by the full-transaction median. These timings describe the "
-    "shared GPU and the measured transaction boundaries. [W]"
+    "exit nvidia-smi calls account for 50.7%–60.2% of the warm full transaction across the four graph arms. "
+    "The benchmark report originally summarized this overhead as approximately 55%–65%. Table H3 uses the raw "
+    "receipts to divide the sum of each arm’s entry and exit medians by its full-transaction median. [W]"
 )
 
 WP06 = (

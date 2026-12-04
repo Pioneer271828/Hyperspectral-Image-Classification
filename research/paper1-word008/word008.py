@@ -28,6 +28,7 @@ PIC = "{http://schemas.openxmlformats.org/drawingml/2006/picture}"
 SVG = "{http://schemas.microsoft.com/office/drawing/2016/SVG/main}"
 NS = dict(w=W[1:-1], wp=WP[1:-1], m="http://schemas.openxmlformats.org/officeDocument/2006/math")
 IMAGE = R[1:-1] + "/image"
+FORMULA = "[[formula]]"
 PRESERVED = (".//m:oMath", ".//m:oMathPara", ".//w:fldSimple", ".//w:instrText",
              ".//w:fldChar", ".//w:bookmarkStart", ".//w:bookmarkEnd", ".//w:sectPr")
 
@@ -44,6 +45,10 @@ def text(node):
     return "".join(t.text or "" for t in find(node, ".//w:t"))
 
 
+def rich_text(node):
+    return "".join(t.text or "" for t in find(node, ".//w:t | .//m:t"))
+
+
 def serial(node):
     return x.tostring(node, method="c14n", exclusive=True)
 
@@ -58,13 +63,29 @@ def anchor(body, prefix):
     return matches[0]
 
 
-def set_text(node, content):
-    forbidden = ".//m:oMath | .//w:fldSimple | .//w:instrText | .//w:drawing | .//w:bookmarkStart"
-    require(not find(node,forbidden), "plain-text edit crossed a retained object")
-    slot, *others = find(node,".//w:t")
+def fill_slots(nodes, content):
+    slot, *others = nodes
     slot.text = content
+    if content.strip() != content:
+        slot.set("{http://www.w3.org/XML/1998/namespace}space","preserve")
     for other in others:
         other.text = None
+
+
+def set_text(node, content):
+    forbidden = ".//w:fldSimple | .//w:instrText | .//w:drawing | .//w:bookmarkStart"
+    require(not find(node,forbidden), "plain-text edit crossed a retained field or drawing")
+    [*elements] = find(node,".//w:t | .//m:oMath")
+    math = find(node,".//m:oMath")
+    if not math:
+        require(FORMULA not in content,"missing inherited equation in placement")
+        fill_slots(elements,content)
+        return
+    require(len(math)==1 and content.count(FORMULA)==1,"formula placement mismatch")
+    index = elements.index(math[0])
+    before,after = content.split(FORMULA)
+    fill_slots(elements[:index],before)
+    fill_slots(elements[index+1:],after)
 
 
 def paragraph(template, content, after=False):
@@ -263,8 +284,10 @@ def validate(source, output, exhibits):
         require(text(p.getnext())==prose.FIGURE and text(p.getprevious()).startswith("To quantify deployment efficiency"),
                 "Figure 4 is not inline in the body")
         body = d1.find(W+"body")
-        for phrase in (prose.ABSTRACT,prose.CONCLUSION,prose.LIMIT,prose.VERSION,*prose.WP10,*prose.WP06):
-            require(text(anchor(body,phrase[:70]))==phrase,"missing manuscript revision")
+        for phrase in (prose.ABSTRACT,prose.CONCLUSION,prose.LIMIT,prose.VERSION,prose.DISCUSSION,*prose.WP10,*prose.WP06):
+            section = anchor(body,phrase[:70])
+            inline = "".join(e.text or "" for e in find(section,".//m:oMath//m:t"))
+            require(rich_text(section)==phrase.replace(FORMULA,inline),"missing manuscript revision")
         require(not any("queued for remote execution" in text(e) for e in find(body,"w:p")), "stale WP10/WP06 task")
         return {
             "retained_tables":23, "added_editable_tables":len(exhibits), "retained_fields":
