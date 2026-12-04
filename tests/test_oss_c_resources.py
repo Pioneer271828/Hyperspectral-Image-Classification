@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import torch
+
 # This file also runs as a subprocess via its absolute path.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -69,6 +71,14 @@ class ResourceQueuesTests(unittest.TestCase):
         cls.source = code_snapshot()
         cls.prefix = ["--expected-commit", cls.source["commit"], "--runs", str(cls.runs)]
 
+    def assert_worker_rejected(self, args, env, reason):
+        # The dispatcher runs GPU workers in dedicated processes. Exercise the
+        # same boundary for direct worker denials to contain their Torch flags.
+        result = subprocess.run([sys.executable, str(Path(__file__).resolve()), *args],
+                                env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(reason, result.stderr)
+
     def test_full_cli_and_failure_guards(self):
         with fixture(self.runs), contextlib.redirect_stdout(io.StringIO()):
             with patch.dict(os.environ, {"OSS_C_FIXTURE_LOW": "1"}):
@@ -92,20 +102,18 @@ class ResourceQueuesTests(unittest.TestCase):
             key = queued.KEYS[0]
             receipt = hash_file(execution / "receipts" / f"{key}.json")
             worker = [*self.prefix, "run", "--registration-sha256", sha, "--case", key, "--launch-sha256"]
-            env = {"CUDA_VISIBLE_DEVICES": GPU0, "CUBLAS_WORKSPACE_CONFIG": ":4096:8"}
-            with patch.dict(os.environ, env):
-                with self.assertRaisesRegex(ValueError, "independent launch"):
-                    queued.main([*worker, "0" * 64])
-                with self.assertRaisesRegex(ValueError, "Case already exists"):
-                    queued.main([*worker, receipt])
-                with queued.lease(self.runs, GPU0), self.assertRaises(BlockingIOError):
-                    queued.main([*worker, receipt, "--resume"])
-                with patch.dict(os.environ, {"OSS_C_FIXTURE_LOW": "1"}):
-                    with self.assertRaisesRegex(ValueError, "Worker GPU admission"):
-                        queued.main([*worker, receipt, "--resume"])
-            with patch.dict(os.environ, dict(env, CUDA_VISIBLE_DEVICES=GPU1)):
-                with self.assertRaisesRegex(ValueError, "visibility"):
-                    queued.main([*worker, receipt, "--resume"])
+            env = dict(os.environ, CUDA_VISIBLE_DEVICES=GPU0, CUBLAS_WORKSPACE_CONFIG=":4096:8")
+            before = (torch.get_deterministic_debug_mode(), torch.get_float32_matmul_precision(),
+                      torch.backends.cudnn.allow_tf32, torch.backends.cudnn.benchmark)
+            self.assert_worker_rejected([*worker, "0" * 64], env, "independent launch")
+            self.assert_worker_rejected([*worker, receipt], env, "Case already exists")
+            resume = [*worker, receipt, "--resume"]
+            with queued.lease(self.runs, GPU0):
+                self.assert_worker_rejected(resume, env, "BlockingIOError")
+            self.assert_worker_rejected(resume, dict(env, OSS_C_FIXTURE_LOW="1"), "Worker GPU admission")
+            self.assert_worker_rejected(resume, dict(env, CUDA_VISIBLE_DEVICES=GPU1), "visibility")
+            self.assertEqual((torch.get_deterministic_debug_mode(), torch.get_float32_matmul_precision(),
+                              torch.backends.cudnn.allow_tf32, torch.backends.cudnn.benchmark), before)
 
             filtered = {"scripts/audit_oss_c_real.py", "tests/test_oss_c_real_audit.py", "tests/test_oss_c_resources.py"}
             from model.research_config import digest
