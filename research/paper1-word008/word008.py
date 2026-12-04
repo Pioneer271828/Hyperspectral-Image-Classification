@@ -75,7 +75,7 @@ def fill_slots(nodes, content):
 def set_text(node, content):
     forbidden = ".//w:fldSimple | .//w:instrText | .//w:drawing | .//w:bookmarkStart"
     require(not find(node,forbidden), "plain-text edit crossed a retained field or drawing")
-    [*elements] = find(node,".//w:t | .//m:oMath")
+    elements = find(node,".//w:t | .//m:oMath")
     math = find(node,".//m:oMath")
     if not math:
         require(FORMULA not in content,"missing inherited equation in placement")
@@ -128,6 +128,11 @@ def make_table(template, widths, rows):
             cell = deepcopy(slots[min(col,len(slots)-1)])
             cell.find(f"{W}tcPr/{W}tcW").set(W+"w",str(width))
             set_text(cell,value)
+            if i+1 < len(rows):
+                for p in find(cell,"w:p"):
+                    ppr = p.find(W+"pPr")
+                    if ppr.find(W+"keepNext") is None:
+                        ppr.insert(0,x.Element(W+"keepNext"))
             row.append(cell)
     require(matrix(table) == [list(r) for r in rows], "new table has hidden template text")
     return table
@@ -205,7 +210,8 @@ def update(root, replacement_list, document, relationships, content_types):
     scope = anchor(body,"External comparison and independent confirmation")
     add(scope,heading,"Compact journal and fixed-graph retraining")
     add(scope,body_style,*prose.WP06)
-    add(anchor(body,"References"),body_style,prose.PROVENANCE)
+    add(anchor(body,"References"),body_style,
+        "For the new deployment and recovery receipts [W,Y,Z], see the provenance note after Table I5.")
 
     end = body.find(W+"sectPr")
     for i,(label,widths,rows) in enumerate(root):
@@ -214,11 +220,15 @@ def update(root, replacement_list, document, relationships, content_types):
                             "Appendix I WP06 compact journal and real Pavia University retraining")
             title = paragraph(appendix,heading_text)
             prop = title.find(W+"pPr")
-            if prop.find(W+"pageBreakBefore") is None:
+            old_break = prop.find(W+"pageBreakBefore")
+            if i == 0 and old_break is None:
                 x.SubElement(prop,W+"pageBreakBefore")
+            elif i == 3 and old_break is not None:
+                prop.remove(old_break)
             end.addprevious(title)
         end.addprevious(paragraph(caption,label))
         end.addprevious(make_table(template_table,widths,rows))
+    add(end,body_style,prose.PROVENANCE)
 
 
 REPLACEMENTS = [

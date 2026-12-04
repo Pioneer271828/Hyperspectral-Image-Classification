@@ -13,7 +13,11 @@ soffice --version
 name=008_Paper1_Residual_Deployment_and_Mechanism
 "$py" word008.py inputs "$out"
 "$py" negative.py inputs "$out/$name.docx" | tee "$out/negative.json"
-"$py" inputs/renderer.py "$out/$name.docx" --output_dir "$out/render" --dpi 144 --emit_pdf --verbose > "$out/render.log" 2>&1
+mkdir "$out/render"
+profile=$(mktemp -d "$out/lo-profile.XXXXXX")
+soffice "-env:UserInstallation=file://$(realpath "$profile")" --headless \
+    --convert-to pdf:writer_pdf_Export --outdir "$out/render" "$out/$name.docx" > "$out/render.log" 2>&1
+pdftoppm -r 144 -png "$out/render/$name.pdf" "$out/render/page" >> "$out/render.log" 2>&1
 pdfinfo "$out/render/$name.pdf" > "$out/pdfinfo.txt"
 pdftotext -layout "$out/render/$name.pdf" "$out/render-layout.txt"
 "$py" render_qa.py "$out"
