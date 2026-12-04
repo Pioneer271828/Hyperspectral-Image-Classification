@@ -125,7 +125,12 @@ class Pipeline:
 
     def cli(self, tag, entry, *args, allow=False):
         marker = self.log / f'{tag}.label-opens'
-        env = dict(os.environ, PYTHONPATH=str(self.watcher) + os.pathsep + str(ROOT),
+        # The watcher owns sitecustomize, while dependencies must match the
+        # process that registered the CPU runtime.
+        pythonpath = [str(self.watcher), str(ROOT)]
+        if inherited := os.environ.get('PYTHONPATH'):
+            pythonpath.append(inherited)
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(pythonpath),
                    WP09_WATCHED_LABEL=str(self.label_path), WP09_ALLOW_LABEL='allow' if allow else 'deny',
                    WP09_LABEL_OPEN_LOG=str(marker))
         command = [sys.executable, *entry, *args]
@@ -470,6 +475,21 @@ def _check_recall(actual, current, baseline):
 
 
 class KnownDevelopmentAdmissionTests(unittest.TestCase):
+    def test_watcher_preserves_dependencies_and_guards_label_reads(self):
+        with TemporaryDirectory() as name:
+            pipeline = Pipeline(Path(name))
+            deps = pipeline.root / 'dependencies'
+            deps.mkdir()
+            (deps / 'wp09_fixture_dependency.py').write_text('value = 42\n')
+            pipeline.label_path.write_bytes(pipeline.label_bytes)
+            entry = ['-c', 'import json, os; from wp09_fixture_dependency import value; '
+                     'open(os.environ["WP09_WATCHED_LABEL"]).close(); print(json.dumps(value))']
+            with patch.dict(os.environ, {'PYTHONPATH': str(deps)}):
+                with self.assertRaisesRegex(AssertionError, 'Premature development label payload read'):
+                    pipeline.cli('dependency-deny', entry)
+                self.assertEqual((pipeline.log / 'dependency-deny.label-opens').read_text().splitlines(), ['deny'])
+                self.assertEqual(pipeline.cli('dependency-allow', entry, allow=True), 42)
+
     def test_cli_pipeline_releases_only_frozen_development_and_matches_independent_metrics(self):
         configured = os.environ.get('WP09_TRUST_EVIDENCE_DIR')
         if configured:
