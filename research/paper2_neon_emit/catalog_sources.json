@@ -1,0 +1,80 @@
+{
+  "scope": "Public collection/granule metadata and original specifications. No spectra, QA grids or labels.",
+  "primary_sources": [
+    {
+      "url": "https://doi.org/10.5067/EMIT/EMITL2ARFL.001",
+      "use": "EMIT ISS product V001, native 285 bands, 381–2493 nm, 60 m nominal, unrestricted EOSDIS data use and citation"
+    },
+    {
+      "url": "https://lpdaac.usgs.gov/documents/1569/EMITL2ARFL_User_Guide_v1.pdf",
+      "use": "EMIT v1 reflectance, GLT/location, band wavelengths/FWHM, and QA products"
+    },
+    {
+      "url": "https://data.neonscience.org/data-products/DP3.30006.002",
+      "use": "NEON airborne NIS AVIRIS-NG; BRDF/topographic processing, 426 columns and one-kilometer UTM HDF5 tiles at 1 m"
+    },
+    {
+      "url": "https://www.neonscience.org/usage-policies",
+      "use": "Current NEON CC BY 4.0 attribution and defined exemptions"
+    },
+    {
+      "url": "https://nasa.github.io/VITALS/python/emit_neon/01_Finding_Co-located_NEON_EMIT_Data_NIWO.html",
+      "use": "NIWO example granule and date/unit separation, CMR search and candidate NEON timeline"
+    },
+    {
+      "url": "https://nasa.github.io/VITALS/python/emit_neon/02_Exploring_NEON_and_EMIT_Reflectance_Data_NIWO.html",
+      "use": "Actual example HDF5 tile 454000_4431000; NEON metadata-derived wavelength/FWHM, no-data, scale and usable bands and EMIT GLT workflow"
+    },
+    {
+      "url": "https://www.neonscience.org/field-sites/teak",
+      "use": "TEAK geography and dominant forest/shrub cover; these are site descriptors"
+    },
+    {
+      "url": "https://www.neonscience.org/field-sites/niwo",
+      "use": "NIWO geography and dominant forest/herbaceous cover; these are site descriptors"
+    },
+    {
+      "url": "https://www.usgs.gov/centers/eros/science/annual-nlcd-land-cover-classification",
+      "use": "Anderson classes 41,42,43,52,71 and exclusions"
+    },
+    {
+      "url": "https://www.usgs.gov/centers/eros/science/nlcd-product-suite",
+      "use": "USGS science products and public-domain access metadata for the map label candidate"
+    },
+    {
+      "url": "https://www.usgs.gov/data/annual-national-land-cover-database-nlcd-collection-10-reference-data-product",
+      "use": "Independent 8,360-plot CONUS reference product, CC0, 30 m, report-year attributes through 2023"
+    }
+  ],
+  "public_metadata": [
+    {
+      "file": "cmr-niwo.json",
+      "url": "https://cmr.earthdata.nasa.gov/search/granules.umm_json?concept_id=G2736967625-LPCLOUD",
+      "bytes": 7858,
+      "sha256": "848f0579b33ce0e5fa9f6ab5de4cd19994c56255ffede9842aa97b7f82e8f52c"
+    },
+    {
+      "file": "cmr-teak.json",
+      "url": "https://cmr.earthdata.nasa.gov/search/granules.umm_json?collection_concept_id=C2408750690-LPCLOUD&point=-119.00602,37.00583&temporal=2023-05-01T00:00:00Z,2023-10-01T00:00:00Z&page_size=100",
+      "bytes": 39181,
+      "sha256": "2fdeadf42240f9b1b98c4af00e22f6d0d3c265e90779d4bb7819a60c1cb70cce"
+    },
+    {
+      "file": "neon-product.json",
+      "url": "https://data.neonscience.org/api/v0/products/DP3.30006.002",
+      "bytes": 32175,
+      "sha256": "8bacd6519593e608c5ddff40b5fd45e44945d92a1a7ae233ffff429e490aad38"
+    }
+  ],
+  "neon_month_listing_attempts": {
+    "NIWO/2023-08": 403,
+    "TEAK/2023-07": 403
+  },
+  "external_code": {
+    "project": "NASA VITALS",
+    "commit": "f013214ffe1e85fac8c50372b8f40f706ffc7359",
+    "license_url": "https://github.com/nasa/VITALS/blob/f013214ffe1e85fac8c50372b8f40f706ffc7359/LICENSE",
+    "client_reference": "src/vitals/emit_tools.py emit_xarray/GLT; existing official route for upstream adapter",
+    "copied_code": false
+  }
+}
