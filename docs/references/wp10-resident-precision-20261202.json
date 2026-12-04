@@ -1,0 +1,42 @@
+{
+  "schema": "wp10_resident_precision_transaction_v1",
+  "base": "4c7143e9f6212d4c0bc25b6d3f5c8e994800acce",
+  "producer": "e975e337d2667893aeda8a2c2c1e7153a9bec36a",
+  "allowed_source": "existing guarded five-tile native Xuzhou CUDA QAT capsule and its released same-budget FP32",
+  "graph": "rebuild each decoded tile with authenticated frozen native builder; no graph/feature/prediction cache",
+  "default": "budget-fp32 per-scan",
+  "arms": {
+    "budget-fp32": {
+      "arm": "budget-fp32",
+      "session_mode": "per-scan"
+    },
+    "reference": {
+      "arm": "reference",
+      "session_mode": "per-scan"
+    },
+    "optimized-resident": {
+      "arm": "optimized",
+      "session_mode": "resident"
+    },
+    "optimized-reload": {
+      "arm": "optimized",
+      "session_mode": "per-scan"
+    }
+  },
+  "warmup_scans": 1,
+  "warm_measured_scans": 12,
+  "cold_measured_scans": 4,
+  "timing": "Rotate four arms per round. For warm phase use fixed serial full transaction from stdin ordinal to atomic output and reply across all variants. Cold uses fresh process to first full commit; caches only inside resident worker. Exclude diagnostic instrumentation.",
+  "quality": "Require unchanged 15 endpoint hashes by executed route, passing original V5 three-head per-class protections; no new qualification or independent confirmation.",
+  "negative_cases": [
+    "integer backend unavailable",
+    "original metric guard downgrade",
+    "invalid/changed INT8 proof",
+    "integer operator fault after one tile",
+    "foreign in-memory model or graph",
+    "new input/weight fingerprint",
+    "FP32 request fails after partial work",
+    "source mutation before commit"
+  ],
+  "new_optimizer_updates": 0
+}

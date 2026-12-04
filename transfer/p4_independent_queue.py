@@ -122,6 +122,11 @@ def dispatch_registered(item, code, resource, science, *, resume=False, release=
     if release is not None:
         owner["release"] = release
     if not resume:
+        from transfer import p4_resource_takeover as custody
+
+        if (out / "resource-owner.json").is_file():
+            scope.require(campaign.read(out / "resource-owner.json").get("schema") != custody.SCHEMA,
+                          "Execution ownership differs: current takeover must be inspected")
         out.mkdir()
     else:
         scope.require(out.is_dir(), "Resume requires the original execution directory")
@@ -279,11 +284,11 @@ def main():
     prepare.add_argument("--mode", choices=(scope.REAL, scope.CPU, scope.CUDA), required=True)
     prepare.add_argument("--classes", type=int, choices=(9, 22), required=True)
     prepare.add_argument("--recovery", action="append", nargs=3, metavar=("UUID", "PATH", "SHA256"), default=[])
-    for name in ("run", "verify", "accept"):
+    for name in ("run", "verify", "accept", "status"):
         sub = modes.add_parser(name)
         sub.add_argument("--scope", type=Path, required=True)
         sub.add_argument("--scope-sha256", required=True)
-        if name in ("run", "accept"):
+        if name in ("run", "accept", "status"):
             sub.add_argument("--release", type=Path)
             sub.add_argument("--release-sha256")
         if name == "run":
@@ -300,13 +305,18 @@ def main():
     else:
         item = {"path": str(args.scope.resolve()), "sha256": args.scope_sha256}
         release = None
-        if args.command in ("run", "accept"):
+        if args.command in ("run", "accept", "status"):
             scope.require((args.release is None) == (args.release_sha256 is None),
                           "A separate release path and checksum must be supplied together")
             if args.release is not None:
                 release = {"path": str(args.release.resolve()), "sha256": args.release_sha256}
         if args.command == "run":
             result = run(item, code, resume=args.resume, release=release)
+        elif args.command == "status":
+            from transfer.p4_queue_inspection import inspect
+
+            require_frozen_code(code)
+            result = inspect(item, release)
         elif args.command == "accept":
             from transfer.p4_independent_acceptance import publish
 

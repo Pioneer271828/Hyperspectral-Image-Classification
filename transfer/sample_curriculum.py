@@ -120,7 +120,8 @@ class SampleCurriculum:
         return result
 
 
-def curriculum_loss(outputs,scene,record,tile,*,policy=None,step=None,class_balance=False,**loss_kwargs):
+def curriculum_loss(outputs,scene,record,tile,*,policy=None,step=None,class_balance=False,
+                    device_type='cpu',**loss_kwargs):
     scene_identity(scene,record)
     if (type(tile.get('id')) is not int or not 0<=tile['id']<len(scene.plan['tiles'])
             or tile!=scene.plan['tiles'][tile['id']] or record['roles'][tile['id']]['role']!='devtrain'):
@@ -130,8 +131,8 @@ def curriculum_loss(outputs,scene,record,tile,*,policy=None,step=None,class_bala
     if not selected.any():raise ValueError('Released training support required')
     if not isinstance(outputs,(tuple,list)) or len(outputs)<3 or any(not isinstance(p,torch.Tensor) for p in outputs[:3]):raise ValueError('Three heads required')
     device=outputs[0].device
-    if device.type!='cpu' or any(p.device!=device or p.dtype!=torch.float32 or p.shape!=(len(target),scene.classes) or not torch.isfinite(p).all() for p in outputs[:3]):
-        raise ValueError('Finite CPU FP32 three-head probabilities required')
+    if device.type!=device_type or any(p.device!=device or p.dtype!=torch.float32 or p.shape!=(len(target),scene.classes) or not torch.isfinite(p).all() for p in outputs[:3]):
+        raise ValueError('Finite FP32 three-head probabilities on the registered device required')
     labels=torch.tensor(target,dtype=torch.long,device=device);mask=(labels>0)[:,None].expand(-1,scene.classes).float()
     onehot=F_onehot(labels,scene.classes)*mask
     if policy is not None:

@@ -98,6 +98,11 @@ def observation_provider(scene, allowed):
 
 def retained_view(scene, tile, condition):
     """Construct a band-deleted view after the caller checks tile permission."""
+    return retained_window(scene, tile, scene.cube[tile_slice(tile)], condition)
+
+
+def retained_window(scene, tile, tile_values, condition):
+    """Replay the fixed training statistics on a separately released crop."""
     record = condition['sampling']
     if record['partition'] != tile['partition'] or record['plan_hash'] != scene.plan['plan_hash']:
         raise ValueError('Spectral sampling record must bind the observation role')
@@ -108,7 +113,8 @@ def retained_view(scene, tile, condition):
             or list(metadata.band_ids) != record['selected_band_ids']):
         raise ValueError('Selected band metadata differs')
     y0, y1, x0, x1 = tile['box']
-    tile_values = scene.cube[y0:y1, x0:x1]
+    if tile_values.shape != (y1 - y0, x1 - x0, len(scene.bands.band_ids)):
+        raise ValueError('Released crop dimensions or delivered bands differ')
     retained = tile_values if len(positions) == tile_values.shape[-1] else tile_values[:, :, positions]
     values = np.array(retained, dtype=np.float32, copy=True)
     if not np.isfinite(values).all():

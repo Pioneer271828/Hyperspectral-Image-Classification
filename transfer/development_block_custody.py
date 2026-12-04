@@ -230,7 +230,7 @@ def _spatial_source(root, registration, scene, *, state_required):
     return authority, (weight, sidecar, result), target
 
 
-def pavia_status(root):
+def pavia_status(root, *, check_image_format=True):
     registration_pin, accepted_pin = [historical(root, key) for key in ("pavia", "pavia_acceptance")]
     registration, accepted = [_json(pin, root) for pin in (registration_pin, accepted_pin)]
     bands, physical = _band_metadata(root, "paviaU")
@@ -256,11 +256,12 @@ def pavia_status(root):
             or staged["raw_labels_opened"] or staged["query_opened"]):
         raise ValueError("PaviaU staging scope differs")
     image = _pin(registration, registration["image"])
-    image_path = inside(image["path"], root.parent / "datasets")
-    with image_path.open("rb") as stream:
-        header = stream.read(136)
-    if header[124:136] != bytes.fromhex("0001494d0f000000fd1b1302"):
-        raise ValueError("PaviaU original image format identity differs")
+    if check_image_format:
+        image_path = inside(image["path"], root.parent / "datasets")
+        with image_path.open("rb") as stream:
+            header = stream.read(136)
+        if header[124:136] != bytes.fromhex("0001494d0f000000fd1b1302"):
+            raise ValueError("PaviaU original image format identity differs")
     _protect(root, (registration_pin, accepted_pin, plan_pin, stats_pin, labels_pin, online, staging, *files,
                     physical["metadata_receipt"]))
     return dict(status="BLOCKED", reason_code="DEVVAL_BOUNDED_ARRAY_NOT_PUBLISHED",

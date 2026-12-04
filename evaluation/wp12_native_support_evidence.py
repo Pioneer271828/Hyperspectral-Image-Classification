@@ -25,6 +25,10 @@ def _read(pin):
 
 def adapt(out, previous, registration, freeze, audit, cost, real, adapter_commit):
     reg, frozen, assessed, latency, probe = map(_read, (registration, freeze, audit, cost, real))
+    if reg["version"] == 3:
+        return adapt_live(out, registration, freeze, adapter_commit, reg, frozen, assessed, latency, probe)
+    if previous is None:
+        raise ValueError("Historical native supplement requires the original table directory")
     if (reg["scope"] != "synthetic" or reg["maximum_updates"] != 6624 or frozen["updates"] != 6624
             or assessed["updates"] != 6624 or assessed["audit_updates"] or assessed["query"]
             or assessed["registration"] != frozen["registration"] or assessed["registration"] != registration
@@ -84,3 +88,40 @@ def adapt(out, previous, registration, freeze, audit, cost, real, adapter_commit
         real=dict(scope=probe["scope"], receipt=real, updates=0, query=0, scenes=probe["scenes"],
                   research_training="NOT_RUN"),
         new_tables={name: dev._pin(out / name) for name in ("native-synthetic.csv", "native-real-zero-update.csv")}))
+
+
+def adapt_live(out, registration, freeze, commit, reg, frozen, assessed, latency, probe):
+    if (any(x["version"] != 3 or x["registration"] != registration for x in (frozen, assessed, latency))
+            or assessed["freeze"] != freeze or latency["freeze"] != freeze
+            or assessed["producer"] != reg["code"] or assessed["consumer"] != commit or probe["code"] != commit
+            or assessed["results"].keys() != frozen["rows"].keys() or latency["rows"].keys() != frozen["rows"].keys()
+            or assessed["updates"] != reg["maximum_updates"] or frozen["updates"] != assessed["updates"]
+            or assessed["audit_updates"] or assessed["query"] or frozen["query"] or latency["query"]
+            or frozen["real_updates"] or latency["real_updates"]
+            or probe["scope"] != "authorized_development_zero_update"
+            or any(probe[k] for k in ("updates", "query", "raw_gt", "labels_added"))):
+        raise ValueError("Live supplement dependencies or execution scopes differ")
+    out = external_directory(out)
+    out.mkdir(parents=True, exist_ok=False)
+    with (out/"native-live-synthetic.csv").open("x", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(("case", "arm", "device", "endpoint", "step", "head", "nll", "oa", "aa", "count"))
+        for identity, row in assessed["results"].items():
+            case, arm = identity.split("/")
+            for endpoint, data in row["endpoints"].items():
+                for head, m in data["metrics"].items():
+                    writer.writerow((case, arm, "cpu" if reg["device"] == "cpu" else "cuda", endpoint,
+                                     data["step"], head, m["nll"], m["oa"], m["aa"], m["count"]))
+    with (out/"native-live-real-eligibility.csv").open("x", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        fields = ("labels","blocks","receivers","matchable","empty_blocks","blocks_with_released_points")
+        writer.writerow(("scene","role",*fields))
+        for scene, entry in probe["scenes"].items():
+            for role, counts in entry["roles"].items():
+                writer.writerow((scene,role,*(counts[k] for k in fields)))
+    return dev._json_new(out/"native-live-supplement.json", dict(version=3, commit=commit,
+        synthetic=dict(arms=len(assessed["results"]), optimizer_updates=assessed["updates"],
+                       device="cpu" if reg["device"]=="cpu" else "cuda"),
+        real=dict(optimizer_updates=0, query=0, design=probe["design"]),
+        tables={name: dev._pin(out/name)["sha256"] for name in
+                ("native-live-synthetic.csv", "native-live-real-eligibility.csv")}))

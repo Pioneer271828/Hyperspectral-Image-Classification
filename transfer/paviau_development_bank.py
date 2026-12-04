@@ -51,9 +51,9 @@ class FixedImage:
         return (original - self._lo) / self._ranges
 
 
-def intake(root):
+def intake(root, *, published=False):
     """Reuse the immutable geometry, labels, source receipts and trained extrema."""
-    old = custody.pavia(root)
+    old = custody.pavia(root, check_image_format=not published)
     release = old.release
     registration = prior._json(prior.historical(root, "pavia"), root)
     plan = prior._json(release.custody["original_role_plan"], root)
@@ -73,8 +73,12 @@ def intake(root):
     if [(counts[role]["publishable_blocks"], counts[role]["publishable_per_class"])
             for role in ("devtrain", "devval")] != [(127, [5]*9), (41, [5]*9)]:
         raise ValueError("PaviaU fixed release lost geometry or original class coverage")
-    reader = FixedImage(image, root.parent / "datasets", plan, release)
+    reader = _published_blocks_only if published else FixedImage(image, root.parent / "datasets", plan, release)
     return custody.Intake(release, baseline, reader, (*old.protected, *source_pins)), old
+
+
+def _published_blocks_only(_row):
+    raise ValueError("Completed PaviaU consumers must read only published bank members")
 
 
 def verify_publication(opened, current, old, root):
@@ -145,8 +149,8 @@ def open_publication(root, publication):
             or receipt["audit"]["guard_and_test_poison_equal"] is not True
             or receipt["audit"]["legacy_equal"] != [0, 1]):
         raise ValueError("Expected the complete authenticated PaviaU bank publication")
-    current, _ = intake(root)
+    current, _ = intake(root, published=True)
     opened = bank.Bank({key: receipt[key] for key in ("root", "sha256", "registration")}, root, current.release)
     if current.release.coverage() != receipt["audit"]["coverage"]:
         raise ValueError("PaviaU publication and current frozen release disagree")
-    return opened, publication, current
+    return opened, publication, replace(current, protected=(*current.protected, publication), published_bank=opened)

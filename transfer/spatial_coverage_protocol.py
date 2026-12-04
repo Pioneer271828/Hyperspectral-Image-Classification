@@ -101,6 +101,11 @@ def apply_view(full, master, name, box=None):
     positions = retained_positions(master, name)
     local = {source: column for column,source in enumerate(valid)}
     view = _apply(full.observation, full.bands, tuple(local[i] for i in positions))
+    view, mode = _view_metadata(view, master, name, positions, box)
+    return view, positions, mode
+
+
+def _view_metadata(view, master, name, positions, box):
     _, mode = VIEWS.get(name,("central_gap","declared"))
     effective = view.bands
     if mode in ("index", "missing"):
@@ -112,7 +117,7 @@ def apply_view(full, master, name, box=None):
         widths = effective.fwhm
         effective = replace(effective, wavelengths=effective.wavelengths[::-1],
                             fwhm=widths[::-1] if widths is not None else None)
-    return replace(view, observation=_spatial_view(view.observation, box), bands=effective), positions, mode
+    return replace(view, observation=_spatial_view(view.observation, box), bands=effective), mode
 
 
 def metadata_view(view, master, positions, original_mode, policy):
@@ -141,13 +146,14 @@ def metadata_view(view, master, positions, original_mode, policy):
 def bank_observation(bank, row, producer, band, box=None, *, factor=1, profile=None, synthetic_labels=None,
                      metadata=None, observation_only=False):
     read = bank.observe if observation_only else bank.materialize
-    _, _, original, context = read(row, {"mode": "none"})
     release = bank.release
+    positions = retained_positions(release.bands, band)
+    _, _, original, context = read(row, {"mode": "none"}, retained_positions=positions)
     stats = release.statistics
     if (stats["statistics_hash"] != context["statistics"]["parent_statistics_hash"]
             or original.observation.plan_hash != release.plan_hash):
         raise ValueError("Statistics or space differs from the bank release")
-    view, positions, mode = apply_view(original, release.bands, band, box)
+    view, mode = _view_metadata(original, release.bands, band, positions, box)
     if metadata is not None:
         view, mode = metadata_view(view, release.bands, positions, mode, metadata)
     source = {**context, "positions": list(positions), "band_ids": list(view.bands.band_ids),

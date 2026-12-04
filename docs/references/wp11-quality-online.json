@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "accepted_parent": "69ebc463939770635f9298d9353eeab43a406b07",
+  "roster": "docs/references/wp11-matched-real-cost.json",
+  "policy": "spectral_support_direct",
+  "rule": "prefer full when 2 * retained in-span intervals <= nominal in-span intervals",
+  "unknown_support": "use existing required-full fallback and fail explicitly when the hard allowance is exhausted",
+  "fit": "none",
+  "inputs": "authenticated current retained wavelength axes and its original nominal wavelength axis",
+  "request_count": 20,
+  "heavy_budget": 10,
+  "hash_seed": 64,
+  "orders": ["original", "reversed", "sparse_last"],
+  "sparse_last_order": "stable-partition original order with stride2 and stride4 at the tail",
+  "arms": ["full", "light", "direct", "support"],
+  "warmup_rounds": 1,
+  "measured_rounds": 6,
+  "pass_order": [
+    ["full", "light", "support", "direct"],
+    ["light", "direct", "full", "support"],
+    ["direct", "support", "light", "full"],
+    ["support", "full", "direct", "light"]
+  ],
+  "precision": "original full-channel frozen FP32",
+  "quality_role": "original Existing devval only, 45 points, labels excluded from deployment",
+  "query_reads": 0,
+  "optimizer_updates": 0,
+  "independent_confirmation": false
+}

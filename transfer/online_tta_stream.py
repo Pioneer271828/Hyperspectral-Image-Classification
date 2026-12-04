@@ -248,7 +248,12 @@ class StreamRegistration:
         return self.value['observations'][frame['observation']]['sha256']
 
     def observation(self, key):
-        return load_observation(self.value['observations'][key], self.bands)
+        inputs = load_observation(self.value['observations'][key], self.bands)
+        if self.admission is not None:
+            r0, r1, c0, c1 = self.admission['windows'][key]['box']
+            if inputs[0].shape[:2] != (r1 - r0, c1 - c0):
+                raise ValueError('Observation geometry differs from admitted development window')
+        return inputs
 
     @staticmethod
     def fingerprints(probabilities):
