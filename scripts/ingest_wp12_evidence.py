@@ -77,6 +77,10 @@ def main(argv=None):
         from evaluation.wp12_wp10_deployment import main as wp10_deployment
 
         return wp10_deployment([arg for arg in argv if arg != "--wp10-deployment-review"])
+    if "--wp11-matched-real-cost" in argv:
+        from evaluation.wp12_wp11_matched_cost import main as wp11_cost
+
+        return wp11_cost([arg for arg in argv if arg != "--wp11-matched-real-cost"])
     if "--wp09-workflow" in argv:
         from evaluation.wp09_registered_workflow import main as wp09_workflow
 

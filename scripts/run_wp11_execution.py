@@ -10,6 +10,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from evaluation import wp11_wp03_static as wp03
 from inference.wp11_execution import MODES, build, execute
+from inference.wp11_online import RELEASED_DECISIONS
 from research_runtime import code_snapshot, external_directory, require_frozen_code, write_json
 from transfer.container_runtime import training_container_kind
 from transfer.registered_wp11_learning import read
@@ -73,14 +74,17 @@ def frozen_commands(commands):
     for stage in (release, serve):
         stage.add_argument("--paper-case", type=Path, required=True)
         stage.add_argument("--out", type=Path, required=True)
-    release.add_argument("--original-capsule", type=Path, required=True)
+    geometry = release.add_mutually_exclusive_group(required=True)
+    geometry.add_argument("--original-capsule", type=Path)
+    geometry.add_argument("--reuse-released-axes", nargs=2, metavar=("PATH", "SHA256"))
     serve.add_argument("--release", type=Path, required=True)
     serve.add_argument("--release-sha256", required=True)
-    serve.add_argument("--policy", choices=("fixed_light", "fixed_full", "hash_direct"), required=True)
+    serve.add_argument("--policy", choices=RELEASED_DECISIONS, required=True)
     serve.add_argument("--seed", type=int)
     serve.add_argument("--heavy-budget", type=int)
     serve.add_argument("--retry-interrupted", action="store_true")
     serve.add_argument("--gpu", metavar="PHYSICAL_UUID")
+    serve.add_argument("--record-request-cost", action="store_true")
     stream = commands.add_parser("deploy-stream", help="Run the synthetic-only causal WP11 fixture")
     stream.add_argument("--engineering-fixture", action="store_true", required=True)
     stream.add_argument("--heavy-budget", type=int, required=True)

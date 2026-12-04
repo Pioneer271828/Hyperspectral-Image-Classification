@@ -1,0 +1,23 @@
+{
+  "schema": "wp10_xuzhou_precision_residency_graph_cost_v1",
+  "input": "Existing authenticated five-tile Xuzhou image-only capsule.",
+  "outcomes": "Require exact original three-head endpoint hashes. Each reuse receipt binds Q, A0, region positions and feature hashes. No new qualification.",
+  "timing": "Rotate the four arms per round. All arms measure request through durable directory publication and reply. Cold starts a new worker. Each warm reuse worker builds once before measured scans.",
+  "schedule": {
+    "warmup_scans": 1,
+    "warm_measured_scans": 12,
+    "cold_measured_scans": 4
+  },
+  "precision-residency": {
+    "fp32-reload": {"arm": "budget-fp32", "session_mode": "per-scan"},
+    "int8-resident": {"arm": "optimized", "session_mode": "resident"},
+    "fp32-resident": {"arm": "budget-fp32", "session_mode": "resident"},
+    "int8-reload": {"arm": "optimized", "session_mode": "per-scan"}
+  },
+  "graph-replay": {
+    "fp32-rebuild": {"arm": "budget-fp32", "session_mode": "resident"},
+    "int8-reuse": {"arm": "optimized", "session_mode": "resident", "graph_cache": "bounded-frozen"},
+    "fp32-reuse": {"arm": "budget-fp32", "session_mode": "resident", "graph_cache": "bounded-frozen"},
+    "int8-rebuild": {"arm": "optimized", "session_mode": "resident"}
+  }
+}
