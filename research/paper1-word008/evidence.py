@@ -105,7 +105,7 @@ def recompute_wp10(root):
                 "warm_parent_p95_ms": p95(times),
                 "warm_elapsed_p50_ms": median(pro(r)["elapsed_ms"] for r in w),
                 "warm_graph_p50_ms": median(pro(r)["graph_ms"] for r in w),
-                "warm_load_p50_ms": median(pro(r)["load_ms"] or 0 for r in w),
+                "warm_load_p50_ms": median(sum(pro(r)["load_ms"]) for r in w),
                 "warm_graph_val_p50_ms": median(stage(r, "graph_cache_validate_ms") for r in w),
                 "warm_model_guard_p50_ms": median(stage(r, "model_guard_ms") for r in w),
                 "cold_first_pub_p50_ms": median(r["first_publication_ms"] for r in c),
