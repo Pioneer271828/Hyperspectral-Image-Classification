@@ -99,6 +99,7 @@ def main():
     parser.add_argument("--epochs", type=int, default=120)
     parser.add_argument("--steps-per-epoch", type=int, default=4)
     parser.add_argument("--val-interval", type=int, default=10)
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
     code = code_snapshot(ROOT)
@@ -137,12 +138,13 @@ def main():
                     val_interval=args.val_interval,
                 )
                 t0 = perf_counter()
-                manifest = ts.execute(cfg, runs_root, code, lambda: (cube, labels, rec, wave))
+                manifest = ts.execute(cfg, runs_root, code, lambda: (cube, labels, rec, wave), resume=args.resume)
                 wall = perf_counter() - t0
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
 
-                metrics_path = runs_root / manifest["run_id"] / "attempts" / manifest["attempt"] / "metrics.json"
+                attempt_name = manifest.get("verified_attempt") or manifest["attempt"]
+                metrics_path = runs_root / manifest["run_id"] / "attempts" / attempt_name / "metrics.json"
                 res = json.loads(metrics_path.read_text(encoding="utf-8"))
                 best_val_entry = max(res["history"], key=lambda h: h["val"]["oa"])
                 best_val = best_val_entry["val"]
