@@ -21,6 +21,7 @@ def _dummy_settings():
         "optimizer_steps": 1503,
         "validation_interval": 10,
         "seed": 64,
+        "schedule_seed": 64,
         "dataset_order": list(NAMES),
         "config": {"training": {"epochs": 500}},
     }
