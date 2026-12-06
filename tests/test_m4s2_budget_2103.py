@@ -19,7 +19,7 @@ def _dummy_settings():
         "epochs": 500,
         "steps_per_epoch": 3,
         "optimizer_steps": 1503,
-        "validation_interval": 10,
+        "val_interval": 10,
         "seed": 64,
         "schedule_seed": 64,
         "dataset_order": list(NAMES),
