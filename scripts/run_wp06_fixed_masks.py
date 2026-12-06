@@ -53,14 +53,18 @@ def _committed_bytes(root, place, rows, compact):
     return index_bytes+object_bytes,dict(index_bytes=index_bytes,object_bytes=object_bytes,unique_objects=len(seen))
 
 
-def scope(root,plan,permit,code,group,out,*,compact=False):
+def scope(root,plan,permit,code,group,out,*,compact=False,
+          edge_budget=masks.DEFAULT_EDGE_BUDGET,edge_disjoint=False):
     out=external_directory(out)
     require(root in out.parents,"WP06 output must be within the separate authorized root")
-    return out,masks.approve(root,plan,permit,code,group,out,compact=compact)
+    return out,masks.approve(root,plan,permit,code,group,out,compact=compact,
+                             edge_budget=edge_budget,edge_disjoint=edge_disjoint)
 
 
-def stage(root,plan,permit,code,group,out,arm,norm,phase,*,compact=False):
-    out,(case,token)=scope(root,plan,permit,code,group,out,compact=compact)
+def stage(root,plan,permit,code,group,out,arm,norm,phase,*,compact=False,
+          edge_budget=masks.DEFAULT_EDGE_BUDGET,edge_disjoint=False):
+    out,(case,token)=scope(root,plan,permit,code,group,out,compact=compact,
+                           edge_budget=edge_budget,edge_disjoint=edge_disjoint)
     require(arm in masks.ARMS and norm in masks.NORMS and phase in ("prefix","resume","completed","full")
             and (phase!="full" or token["schema"] in masks.ENGINEERING_SCHEMAS),"Invalid WP06 stage")
     storage=_storage(compact)
@@ -68,7 +72,8 @@ def stage(root,plan,permit,code,group,out,arm,norm,phase,*,compact=False):
     place.parent.mkdir(parents=True,exist_ok=True)
     gpu=token["physical_uuid"]
     with case_lock(place), arithmetic(root,gpu,telemetry_only=bool(gpu)) as execution, journal.drain_on_signal() as drain:
-        provider=masks.FixedMaskProvider(root,plan,group,code,arm,norm,permit,out,compact=compact)
+        provider=masks.FixedMaskProvider(root,plan,group,code,arm,norm,permit,out,compact=compact,
+                                         edge_budget=edge_budget,edge_disjoint=edge_disjoint)
         spec=provider.contract(case["scope"]["classes"],case["seed"],arm,1,code["commit"],numeric=execution.numeric)
         _guard_format(place,compact)
         registration=write_once(root,place/"registration.json",spec)
@@ -171,10 +176,12 @@ def diagnostic(provider, run, events):
 
 
 @torch.no_grad()
-def audit(root,plan,permit,code,group,out,*,compact=False):
+def audit(root,plan,permit,code,group,out,*,compact=False,
+          edge_budget=masks.DEFAULT_EDGE_BUDGET,edge_disjoint=False):
     from transfer.g3_training import state_hash
 
-    out,(case,token)=scope(root,plan,permit,code,group,out,compact=compact)
+    out,(case,token)=scope(root,plan,permit,code,group,out,compact=compact,
+                           edge_budget=edge_budget,edge_disjoint=edge_disjoint)
     storage=_storage(compact)
     results={}
     started=perf_counter()
@@ -182,7 +189,8 @@ def audit(root,plan,permit,code,group,out,*,compact=False):
         results[norm]={}
         for arm in masks.ARMS:
             place=out/norm/arm
-            provider=masks.FixedMaskProvider(root,plan,group,code,arm,norm,permit,out,compact=compact)
+            provider=masks.FixedMaskProvider(root,plan,group,code,arm,norm,permit,out,compact=compact,
+                                             edge_budget=edge_budget,edge_disjoint=edge_disjoint)
             gpu=token["physical_uuid"]
             with arithmetic(root,gpu,telemetry_only=bool(gpu)) as numeric:
                 spec=provider.contract(case["scope"]["classes"],case["seed"],arm,1,code["commit"],numeric=numeric.numeric)
@@ -242,6 +250,9 @@ def audit(root,plan,permit,code,group,out,*,compact=False):
          audit_wall_seconds=perf_counter()-started)
     if compact:
         payload["journal_format"]=masks.COMPACT_FORMAT
+    if edge_budget != masks.DEFAULT_EDGE_BUDGET or edge_disjoint:
+        payload["edge_budget"]=edge_budget
+        payload["edge_disjoint"]=edge_disjoint
     return dev._json_new(out/"independent.json",payload)
 
 
@@ -258,6 +269,8 @@ def main():
         p=sub.add_parser(action)
         p.add_argument("--out",required=True)
         p.add_argument("--compact-journal",action="store_true")
+        p.add_argument("--edge-budget",type=int,default=masks.DEFAULT_EDGE_BUDGET)
+        p.add_argument("--edge-disjoint",action="store_true")
         if action=="prepare":
             p.add_argument("--roster",nargs=2,required=True)
             p.add_argument("--engineering",action="store_true")
@@ -271,16 +284,23 @@ def main():
             p.add_argument("--normalization",choices=masks.NORMS,required=True)
             p.add_argument("--phase",choices=("full","prefix","resume","completed"),required=True)
     args=parser.parse_args()
+    masks.validate_contract_options(args.edge_budget,args.edge_disjoint)
     code=code_snapshot()
     require_frozen_code(code)
     require(code["commit"]==args.expected_commit,"Wrong fixed A2 producer")
     torch.set_num_threads(1)
     root=external_directory(args.runs)
     if args.action=="prepare":
-        result=dev._json_new(external_directory(args.out),masks.register(root,pin(args.roster),code,engineering=args.engineering,metric=args.metric,compact=args.compact_journal))
+        result=dev._json_new(external_directory(args.out),masks.register(root,pin(args.roster),code,
+                             engineering=args.engineering,metric=args.metric,compact=args.compact_journal,
+                             edge_budget=args.edge_budget,edge_disjoint=args.edge_disjoint))
     else:
         work=(root,pin(args.plan),pin(args.approval),code,args.group,args.out)
-        result=stage(*work,args.arm,args.normalization,args.phase,compact=args.compact_journal) if args.action=="stage" else audit(*work,compact=args.compact_journal)
+        result=(stage(*work,args.arm,args.normalization,args.phase,compact=args.compact_journal,
+                      edge_budget=args.edge_budget,edge_disjoint=args.edge_disjoint)
+                if args.action=="stage" else
+                audit(*work,compact=args.compact_journal,
+                      edge_budget=args.edge_budget,edge_disjoint=args.edge_disjoint))
     print(json.dumps(result))
 
 if __name__=="__main__":
