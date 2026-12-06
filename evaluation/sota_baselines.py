@@ -221,14 +221,20 @@ class WFCGBaseline(nn.Module):
         self.in_channels = in_channels
         self.num_classes = num_classes
 
-        # Register normalized Q and boolean adjacency mask as buffers so .to(device) works cleanly.
-        if Q.is_sparse:
-            Q_dense = Q.to_dense().float()
-        else:
-            Q_dense = Q.float()
-        col_sum = Q_dense.sum(dim=0, keepdim=True).clamp_min(1e-8)
-        self.register_buffer("Q", Q_dense)
-        self.register_buffer("norm_col_Q_t", (Q_dense / col_sum).t().contiguous())
+        # Store Q in exact sparse index form so large scenes (e.g. HongHu 446k x 4418)
+        # use ~10 MB instead of >14 GB while remaining algebraically identical to Q @ H.
+        Q_sp = Q.coalesce() if Q.is_sparse else Q.float().to_sparse().coalesce()
+        self.num_superpixels = int(Q_sp.shape[1])
+        q_rows = Q_sp.indices()[0].long().contiguous()
+        q_cols = Q_sp.indices()[1].long().contiguous()
+        q_vals = Q_sp.values().float().contiguous()
+        col_sum = torch.zeros(self.num_superpixels, dtype=torch.float32, device=q_vals.device)
+        col_sum.index_add_(0, q_cols, q_vals)
+        q_norm_vals = (q_vals / col_sum.clamp_min(1e-8)[q_cols]).contiguous()
+        self.register_buffer("q_rows", q_rows)
+        self.register_buffer("q_cols", q_cols)
+        self.register_buffer("q_vals", q_vals)
+        self.register_buffer("q_norm_vals", q_norm_vals)
 
         A_dense = A.to_dense().float() if A.is_sparse else A.float()
         adj_mask = (A_dense > 0) | torch.eye(A_dense.shape[0], dtype=torch.bool, device=A_dense.device)
@@ -266,7 +272,12 @@ class WFCGBaseline(nn.Module):
         clean = self.cnn_denoise(x_nchw)  # (1, 128, H, W)
         clean_flat = clean.squeeze(0).permute(1, 2, 0).reshape(h * w, 128)
 
-        sp = torch.mm(self.norm_col_Q_t, clean_flat)  # (S, 128)
+        sp = torch.zeros(
+            (self.num_superpixels, clean_flat.shape[1]),
+            device=clean_flat.device,
+            dtype=clean_flat.dtype,
+        )
+        sp.index_add_(0, self.q_cols, clean_flat[self.q_rows] * self.q_norm_vals.unsqueeze(1))
         cnn_feat = self.cnn_branch(clean).squeeze(0).permute(1, 2, 0).reshape(h * w, 64)
 
         sp_in = F.dropout(sp, p=self.gat_dropout, training=self.training)
@@ -274,7 +285,12 @@ class WFCGBaseline(nn.Module):
         sp_h = F.dropout(sp_h, p=self.gat_dropout, training=self.training)
         sp_out = F.elu(self.gat_out(sp_h, self.adj_mask))
 
-        gat_feat = torch.mm(self.Q, sp_out)
+        gat_feat = torch.zeros(
+            (h * w, sp_out.shape[1]),
+            device=sp_out.device,
+            dtype=sp_out.dtype,
+        )
+        gat_feat.index_add_(0, self.q_rows, sp_out[self.q_cols] * self.q_vals.unsqueeze(1))
         gat_feat = self.act1(self.bn1(self.linear1(gat_feat)))
         fused = 0.05 * cnn_feat + 0.95 * gat_feat
         return self.classifier(fused)
