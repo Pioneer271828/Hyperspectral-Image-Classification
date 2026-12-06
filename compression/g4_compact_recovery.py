@@ -20,9 +20,38 @@ from target_training import read_rows, save_tensor_mapping
 
 SEEDS = (64, 512, 2048)
 REMOVED = (2, 95, 126)
+ALIGN16_REMOVED = (2, 10, 18, 26, 34, 42, 50, 58, 66, 74, 82, 90, 95, 103, 115, 126)
+PROFILES = {"default": REMOVED, "align16": ALIGN16_REMOVED}
 UPDATES = 12
 VALIDATE_AT = (1, 4, 7, 10, 12)
 FIT_ROLES = ("controlled-training", "controlled-selection", "controlled-guard", "controlled-report")
+
+
+def resolve_removed(removed=None, profile=None):
+    """Resolve explicit channel-removal indices while preserving default REMOVED=(2, 95, 126)."""
+    if removed is not None and profile is not None:
+        raise ValueError("Specify either removed channels or a named compaction profile, not both")
+    if profile is not None:
+        if profile not in PROFILES:
+            raise ValueError(f"Unknown compaction profile: {profile}")
+        return PROFILES[profile]
+    if removed is None:
+        return REMOVED
+    if isinstance(removed, str):
+        parts = [item.strip() for item in removed.split(",") if item.strip()]
+        if not parts:
+            raise ValueError("Empty --removed-channels specification")
+        try:
+            values = tuple(int(item) for item in parts)
+        except ValueError as exc:
+            raise ValueError("Removed channel indices must be integers") from exc
+    else:
+        values = tuple(removed)
+    if (not values or len(set(values)) != len(values)
+            or any(type(index) is not int or not 0 <= index < 128 for index in values)
+            or len(values) >= 128):
+        raise ValueError("Unique stage-1 removed channels in [0, 127] with at least one retained channel required")
+    return values
 
 
 def fixture():
@@ -64,11 +93,12 @@ def compact_initial(dense, removed=REMOVED):
     return compact, retained, axes
 
 
-def gradient_equivalence(dense, compact, retained, axes, tile):
+def gradient_equivalence(dense, compact, retained, axes, tile, removed=REMOVED):
     """Compare native probabilities and the retained FP32 gradient to a masked oracle."""
+    removed = resolve_removed(removed)
     dense, compact = deepcopy(dense), deepcopy(compact)
     mask = torch.ones(1, 128, 1, 1)
-    mask[:, list(REMOVED)] = 0
+    mask[:, list(removed)] = 0
     hook = dense.get_submodule(ANCHOR).register_forward_hook(lambda _module, _args, row: row * mask)
     try:
         original = forward(dense, tile)
@@ -94,7 +124,7 @@ def gradient_equivalence(dense, compact, retained, axes, tile):
         torch.testing.assert_close(value.grad, ref, rtol=1e-4, atol=3e-6)
         differences[name] = float((value.grad - ref).abs().max())
     pointwise = LAYER + ".weight"
-    if torch.count_nonzero(source[pointwise].grad[list(REMOVED)]) or not differences.keys() >= {pointwise}:
+    if torch.count_nonzero(source[pointwise].grad[list(removed)]) or not differences.keys() >= {pointwise}:
         raise ValueError("Removed CNN axes must be unobservable through the masked oracle")
     return dict(max_abs_probability=probabilities, max_abs_retained_gradient=max(differences.values()),
                 compared_parameter_tensors=len(differences))
@@ -174,9 +204,10 @@ def recover(model, arm, roles, schedule, output):
                           pointwise_updates=actual_steps, parameters=sum(p.numel() for p in selected.parameters()))
 
 
-def recover_factorial(seed, roles, output):
+def recover_factorial(seed, roles, output, removed=REMOVED):
+    removed = resolve_removed(removed)
     dense = dense_initial(seed)
-    compact, retained, axes = compact_initial(dense, REMOVED)
+    compact, retained, axes = compact_initial(dense, removed)
     expected = state_pin(dense), state_pin(compact)
     train = roles[FIT_ROLES[0]]
     schedule = list(range(len(train))) * (UPDATES // len(train))
@@ -185,13 +216,13 @@ def recover_factorial(seed, roles, output):
         model = compact if arm.compact else dense
         plan = scales = None
         if arm.low_bit:
-            plan = calibration_plan(model, arm, REMOVED, train)
-            initial = calibrate(model, arm, REMOVED, train, plan, expected_sha256=digest(plan))
-            scales = calibration_state(initial, arm, REMOVED, plan)
+            plan = calibration_plan(model, arm, removed, train)
+            initial = calibrate(model, arm, removed, train, plan, expected_sha256=digest(plan))
+            scales = calibration_state(initial, arm, removed, plan)
         else:
             initial = deepcopy(model)
         selected, details = recover(initial, arm, roles, schedule, output / arm.name)
-        if arm.low_bit and calibration_state(selected, arm, REMOVED, plan) != scales:
+        if arm.low_bit and calibration_state(selected, arm, removed, plan) != scales:
             raise ValueError("Recovery changed the train-only frozen calibration")
         models[arm.name] = selected
         calibration[arm.name] = plan, scales
@@ -199,6 +230,7 @@ def recover_factorial(seed, roles, output):
                                 mapped_initial_state_sha256=expected[int(arm.compact)])
     if (state_pin(dense), state_pin(compact)) != expected:
         raise ValueError("The four arms shared mutable initialization")
-    return models, calibration, dict(arms=result, retained=retained, affected_axes=axes,
+    return models, calibration, dict(arms=result, removed=list(removed), compact_width=128 - len(removed),
+                                     retained=retained, affected_axes=axes,
                                      budget=UPDATES, selection_steps=VALIDATE_AT, schedule=schedule,
-                                     gradient_equivalence=gradient_equivalence(dense, compact, retained, axes, train[0]))
+                                     gradient_equivalence=gradient_equivalence(dense, compact, retained, axes, train[0], removed=removed))
