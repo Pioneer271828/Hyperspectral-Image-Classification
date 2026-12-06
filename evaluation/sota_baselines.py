@@ -652,15 +652,15 @@ class _BothMambaBlock(nn.Module):
         # Spatial bidirectional row & column SSM (chunked + checkpointed for VRAM safety)
         xs = self.norm_spa(x)
         row_seq = xs.permute(0, 2, 3, 1).reshape(b * h, w, d)
-        row_out = self._bidir_chunked(self.row_ssm, row_seq, chunk_size=128).reshape(b, h, w, d).permute(0, 3, 1, 2)
+        row_out = self._bidir_chunked(self.row_ssm, row_seq, chunk_size=512).reshape(b, h, w, d).permute(0, 3, 1, 2)
 
         col_seq = xs.permute(0, 3, 2, 1).reshape(b * w, h, d)
-        col_out = self._bidir_chunked(self.col_ssm, col_seq, chunk_size=128).reshape(b, w, h, d).permute(0, 3, 2, 1)
+        col_out = self._bidir_chunked(self.col_ssm, col_seq, chunk_size=512).reshape(b, w, h, d).permute(0, 3, 2, 1)
         spa = (row_out + col_out) * 0.5
 
         # Spectral SSM across grouped channel sequence (chunked over spatial pixels for VRAM safety)
         xc = self.norm_spe(x).permute(0, 2, 3, 1).reshape(b * h * w, self.spectral_groups, self.group_dim)
-        chunk_size = 16384
+        chunk_size = 65536
         spe_chunks = []
         for i in range(0, xc.shape[0], chunk_size):
             c = xc[i : i + chunk_size]

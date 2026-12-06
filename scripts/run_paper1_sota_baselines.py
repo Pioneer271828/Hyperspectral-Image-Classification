@@ -201,6 +201,7 @@ def train_and_evaluate_single(
     batch_size_override: Optional[int] = None,
     infer_batch_size: int = 2048,
     save_ckpt_path: Optional[Path] = None,
+    use_bf16: bool = False,
 ) -> Tuple[Dict[str, Any], Dict[str, torch.Tensor]]:
     """Train one (model, scene, seed) strictly with validation-only selection, then score test once."""
     set_seed(seed)
@@ -290,20 +291,22 @@ def train_and_evaluate_single(
         train_y_t = torch.as_tensor(y_train, dtype=torch.long, device=device)
         val_y_t = torch.as_tensor(y_val, dtype=torch.long, device=device)
         val_interval = 5 if epochs >= 20 else 1
+        amp_on = bool(use_bf16 and device.type == "cuda")
 
         for epoch in range(1, epochs + 1):
             model.train()
             optimizer.zero_grad(set_to_none=True)
-            logits = model(cube_dev)
-            loss = F.cross_entropy(logits[train_idx_t], train_y_t)
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_on):
+                logits = model(cube_dev)
+                loss = F.cross_entropy(logits[train_idx_t], train_y_t)
             loss.backward()
             optimizer.step()
             scheduler.step()
 
             if epoch % val_interval == 0 or epoch == epochs:
                 model.eval()
-                with torch.no_grad():
-                    v_logits = model(cube_dev)[val_idx_t]
+                with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_on):
+                    v_logits = model(cube_dev)[val_idx_t].float()
                     val_loss = float(F.cross_entropy(v_logits, val_y_t).item())
                     v_preds = v_logits.argmax(dim=1).cpu().numpy()
                 val_m = compute_classification_metrics(v_preds, y_val, num_classes)
@@ -320,8 +323,8 @@ def train_and_evaluate_single(
         train_wall = time.perf_counter() - started
         model.load_state_dict(best_state, strict=True)
         model.eval()
-        with torch.no_grad():
-            t_logits = model(cube_dev)[test_idx_t]
+        with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_on):
+            t_logits = model(cube_dev)[test_idx_t].float()
             test_loss = float(F.cross_entropy(t_logits, torch.as_tensor(y_test, dtype=torch.long, device=device)).item())
             t_preds = t_logits.argmax(dim=1).cpu().numpy()
         test_metrics = compute_classification_metrics(t_preds, y_test, num_classes)
@@ -617,6 +620,7 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--infer-batch-size", type=int, default=2048)
+    parser.add_argument("--bf16", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--aggregate-only", action="store_true")
     args = parser.parse_args()
@@ -662,6 +666,7 @@ def main() -> None:
                         weight_decay=args.weight_decay,
                         infer_batch_size=args.infer_batch_size,
                         save_ckpt_path=ckpt_path,
+                        use_bf16=args.bf16,
                     )
                     run_json.parent.mkdir(parents=True, exist_ok=True)
                     run_json.write_text(json.dumps(rec, indent=2), encoding="utf-8")
