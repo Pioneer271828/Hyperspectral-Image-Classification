@@ -142,11 +142,7 @@ def main():
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
 
-                from model.research_config import digest as _cfg_digest
-
-                id_hash = _cfg_digest({"schema_version": 1, "config_hash": cfg.config_hash, "source_hash": code["source_hash"]})
-                run_id = f"{cfg.name}-s{cfg.training.seed}-{id_hash[:20]}"
-                metrics_path = runs_root / run_id / manifest["attempt"] / "metrics.json"
+                metrics_path = runs_root / manifest["run_id"] / "attempts" / manifest["attempt"] / "metrics.json"
                 res = json.loads(metrics_path.read_text(encoding="utf-8"))
                 best_val_entry = max(res["history"], key=lambda h: h["val"]["oa"])
                 best_val = best_val_entry["val"]
