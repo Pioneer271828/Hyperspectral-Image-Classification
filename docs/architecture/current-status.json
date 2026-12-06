@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
-  "as_of": "2026-12-04",
+  "as_of": "2026-12-06",
   "issue": 545,
-  "development_branch": "codex/wp12-handoff-integration-20261204",
+  "development_branch": "codex/wp12-pr546-integration-20261206",
   "main_repair_branch": "codex/issue-167-main-cache-repair",
   "main_snapshot": "5177f570c5ba8d25eaa71517386a20fa39789451",
   "main_merge": "reviewed_batches_merged",
   "ci_runner": "registration_required",
   "real_training_started_by_this_task": false,
   "required_ancestors": {
+    "issue545_cpu_regression_20261204": "b8ce72c62920943d5eae65d35d7177375c80e46e",
     "wp06_paviau_prefix_replay_20261204": "8a39eca8545c63a1e33b305b2790ccd9ae9880fb",
     "wp05_honghu_dev_audit_20261204": "fcbb2eb0eb8e503aa4689770f43ca845eb8b55dc",
     "wp06_compact_journal_20261203": "84faa03ab413324b337d3fd1f525fbda451afde4",
@@ -84,10 +85,17 @@
   "modules": [
     {
       "id": "WP12 十二月交接整合审阅",
-      "state": "开发候选已发布草稿 PR #546；main 合并待用户评审",
-      "evidence": "WP06 紧凑日志、WP10 INT8 与图重放、WP02 原生产品接入四个标签已核对，整合源码 22497ab2 在 LXC 通过仓库检查与定向 CPU/GPU 测试。后续真实开发实验各自按冻结生产提交和回执验收。",
-      "remaining": "合并范围与科学结论按各模块和经审 PR 登记。专用运行器状态仍为待注册。",
+      "state": "草稿 PR #546 已合入 #545 全量 CPU 回归修复并投影最新状态；main 合并待用户评审",
+      "evidence": "在 68b5fbb3 基础上精确继承 #545 两项测试夹具修复（ef746b8a OSS-C worker 子进程隔离、b8ce72c6 WP09 watcher 依赖路径保留），LXC 干净检出 b8ce72c6 完整 CPU unittest discovery 1,750 项（1,698 通过、52 跳过、0 失败、0 错误，6,070.260 秒）与仓库检查全部通过；保留既有四模块标签与 22497ab2 审阅记录。",
+      "remaining": "向 main 的合并与 PR 解除 Draft 仍待用户评审；以上均为 LXC 手工验收，专用 CI 运行器状态仍为 registration_required。",
       "report": "research/reports/WP12_十二月交接整合验收_20261204.md"
+    },
+    {
+      "id": "M4-S2 固定 1503→1803 步单模型续训与验证对照",
+      "state": "固定开发验证 3/3 种子提升、13/13 判据通过；第 1803 步测试 OA 未测",
+      "evidence": "#551（生产 f0193bb2、独立审计 085205ea）固定 1503→1803 步单模型三景等权验证 OA 97.0347%→97.5968%（+0.5620±0.2170 pp），PaviaU +0.1522 pp、徐州 +0.0958 pp、洪湖 +1.4381 pp（占约 85.3%），洪湖类 7 +6.6116 pp、类 15/21 持平、类 17/18 降 −2.0833/−3.9216 pp；同期 #548 权重平均 −0.0457 pp（0/3，负结果），#549 三模型概率集成 97.5135%（+0.3678 pp，3×前向）。",
+      "remaining": "第 1803 步历史测试 OA 与独立确认尚未测量，不得与原 1503 步历史测试 OA 97.1152% 混淆；测试与查询标签读取均为 0。",
+      "report": "research/reports/M4S2_固定1803步续训与验证配对_20261206.md"
     },
     {
       "id": "WP06 PaviaU 固定图删边配对",
