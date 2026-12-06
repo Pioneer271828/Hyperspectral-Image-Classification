@@ -15,6 +15,7 @@ from joint_baseline import NAMES, forward
 from joint_supervision import SupervisionRuntime
 from joint_supervision_study import EXPECTED, select_case
 from loadData.dataset_registry import inspect_dataset
+from loadData.fixed_splits import label_hash
 from model.checkpoint_io import load_model_checkpoint
 from model.research_config import ResearchConfig
 from research_runtime import code_snapshot, hash_file, require_frozen_code, write_json
@@ -86,7 +87,8 @@ def load_split_test_indices(data_root, prepared_dir):
     for name in NAMES:
         rec, labels = inspect_dataset(data_root, name)
         split = read(prepared_dir / f"{name}-split.json")
-        need(split["label_hash"] == rec["label_sha256"], f"{name} label hash mismatch")
+        need(list(labels.shape) == split["shape"], f"{name} label shape mismatch")
+        need(label_hash(labels) == split["label_hash"], f"{name} label hash mismatch")
         tr = np.asarray(split["indices"]["train"], dtype=np.int64)
         va = np.asarray(split["indices"]["val"], dtype=np.int64)
         te = np.asarray(split["indices"]["test"], dtype=np.int64)
