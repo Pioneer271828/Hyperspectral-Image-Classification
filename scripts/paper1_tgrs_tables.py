@@ -93,7 +93,7 @@ def build_table2_sota(sota_csv: Path | None) -> tuple[list[str], list[list[str]]
                 pu, xz, hh = sc["paviaU"], sc["xuzhou"], sc["whu-honghu"]
                 macro = (float(pu["test_oa_mean"]) + float(xz["test_oa_mean"])
                          + float(hh["test_oa_mean"])) / 3.0
-                lat = f"{float(pu['full_scene_lat_ms']):.0f} / {float(xz['full_scene_lat_ms']):.0f} / {float(hh['full_scene_lat_ms']):.0f}"
+                lat = f"{float(pu.get('full_scene_latency_ms') or pu['full_scene_lat_ms']):.0f} / {float(xz.get('full_scene_latency_ms') or xz['full_scene_lat_ms']):.0f} / {float(hh.get('full_scene_latency_ms') or hh['full_scene_lat_ms']):.0f}"
                 rows.append([
                     disp, uni,
                     f"{float(pu['test_oa_mean']):.2f}±{float(pu['test_oa_std']):.2f}",
@@ -216,7 +216,7 @@ def build_supplement_tables(per_class_csv: Path | None, sota_csv: Path | None) -
                 f"{float(r['test_oa_mean']):.2f}±{float(r['test_oa_std']):.2f}",
                 f"{float(r['test_kappa_mean']):.2f}",
                 f"{float(r['params_k']):.1f}",
-                f"{float(r['full_scene_lat_ms']):.1f}",
+                f"{float(r.get('full_scene_latency_ms') or r['full_scene_lat_ms']):.1f}",
             ]
             for r in sota_rows
         ]

@@ -188,13 +188,14 @@ def _cell_margins(cell, tb: int = 35, lr: int = 55) -> None:
     cell._tc.get_or_add_tcPr().append(mar)
 
 
-def add_omml_equation(doc: Document, omml_inner: str, eq_num: str, width_in: float = 3.45) -> None:
+def add_omml_equation(doc: Document, omml_inner: str, eq_num: str, width_in: float = 3.40) -> None:
     tbl = doc.add_table(rows=1, cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl.autofit = False
+    tbl._tbl.tblPr.append(parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>'))
     c0, c1 = tbl.rows[0].cells
-    c0.width = Inches(width_in - 0.42)
-    c1.width = Inches(0.42)
+    c0.width = Inches(width_in - 0.38)
+    c1.width = Inches(0.38)
     for c in (c0, c1):
         _set_cell_borders(c)
         _cell_margins(c, tb=20, lr=20)
