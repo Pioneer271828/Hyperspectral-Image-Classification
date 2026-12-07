@@ -126,8 +126,9 @@ def _project_cube_to_anchors(cube_hwc: np.ndarray, wl_nm: np.ndarray, num_anchor
     h, w, c = cube_hwc.shape
     flat = torch.from_numpy(cube_hwc.reshape(h * w, c).astype(np.float32))
     # Global robust percentile scale to [0, 1] per domain (strictly unsupervised)
-    lo = torch.quantile(flat, 0.01)
-    hi = torch.quantile(flat, 0.99).clamp_min(lo + 1e-5)
+    lo_val, hi_val = np.percentile(cube_hwc, [1.0, 99.0])
+    lo = float(lo_val)
+    hi = max(float(hi_val), lo + 1e-5)
     flat = ((flat - lo) / (hi - lo)).clamp(0.0, 1.5)
     aligned = (flat @ proj.t()).reshape(h, w, num_anchors).permute(2, 0, 1).contiguous()
     return aligned
