@@ -420,6 +420,8 @@ def _build_research_config(
     epochs: int = 120,
     steps_per_epoch: int = 4,
     val_interval: int = 10,
+    lr: float = 3e-4,
+    head_lr: float = 1.5e-3,
 ) -> ResearchConfig:
     return ResearchConfig.from_dict(
         {
@@ -443,8 +445,8 @@ def _build_research_config(
                 "steps_per_epoch": steps_per_epoch,
                 "val_interval": val_interval,
                 "seed": seed,
-                "lr": 5e-5,
-                "head_lr": 5e-4,
+                "lr": lr,
+                "head_lr": head_lr,
                 "weight_decay": 1e-3,
                 "primary_checkpoint": "macro_oa",
                 "eval_checkpoint": "primary",
@@ -505,6 +507,8 @@ def train_openset_source(
     epochs: int = 120,
     steps_per_epoch: int = 4,
     val_interval: int = 10,
+    lr: float = 3e-4,
+    head_lr: float = 1.5e-3,
 ) -> Tuple[Path, Dict[str, Any]]:
     """Train source model strictly on unknown-free train tiles; select on cal tiles."""
     verify_openset_split(labels, split)
@@ -516,7 +520,14 @@ def train_openset_source(
         return ckpt_path, json.loads(receipt_path.read_text(encoding="utf-8"))
 
     cfg = _build_research_config(
-        split.dataset, seed, device, epochs=epochs, steps_per_epoch=steps_per_epoch, val_interval=val_interval
+        split.dataset,
+        seed,
+        device,
+        epochs=epochs,
+        steps_per_epoch=steps_per_epoch,
+        val_interval=val_interval,
+        lr=lr,
+        head_lr=head_lr,
     )
     num_known = len(split.known_classes)
     col_map = _known_column_map(split.known_classes)

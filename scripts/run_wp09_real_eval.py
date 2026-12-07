@@ -91,6 +91,7 @@ def run_openset_suite(
     data_root: Path,
     out_dir: Path,
     *,
+    datasets: Sequence[str] = OPENSET_DATASETS,
     seeds: Sequence[int],
     device: str,
     holdout_overrides: Dict[str, Tuple[int, ...]],
@@ -98,6 +99,9 @@ def run_openset_suite(
     steps_per_epoch: int,
     val_interval: int,
     known_coverage: float,
+    lr: float = 3e-4,
+    head_lr: float = 1.5e-3,
+    write_aggregate: bool = True,
 ) -> Dict[str, Any]:
     """Run 3-scene x 3-seed real unknown holdout open-set benchmark."""
     openset_dir = out_dir / "openset"
@@ -106,7 +110,7 @@ def run_openset_suite(
     split_audits: Dict[str, Any] = {}
     run_receipts: List[Dict[str, Any]] = []
 
-    for ds in OPENSET_DATASETS:
+    for ds in datasets:
         cube, labels, wave = load_real_scene(data_root, ds)
         if ds in holdout_overrides:
             split = build_openset_tile_split(ds, labels, holdout_overrides[ds])
@@ -132,22 +136,28 @@ def run_openset_suite(
                 epochs=epochs,
                 steps_per_epoch=steps_per_epoch,
                 val_interval=val_interval,
+                lr=lr,
+                head_lr=head_lr,
             )
-            eval_out = evaluate_openset_checkpoint(
-                ckpt_path,
-                cube,
-                labels,
-                wave,
-                split,
-                stats,
-                device=device,
-                known_coverage=known_coverage,
-            )
+            eval_path = run_dir / "openset_eval.json"
+            if eval_path.exists():
+                eval_out = json.loads(eval_path.read_text(encoding="utf-8"))
+            else:
+                eval_out = evaluate_openset_checkpoint(
+                    ckpt_path,
+                    cube,
+                    labels,
+                    wave,
+                    split,
+                    stats,
+                    device=device,
+                    known_coverage=known_coverage,
+                )
+                write_json(eval_path, eval_out)
             wall = perf_counter() - t0
             for row in eval_out["rows"]:
                 row_with_seed = {"seed": seed, "wall_seconds": round(wall, 3), **row}
                 per_seed_rows.append(row_with_seed)
-            write_json(run_dir / "openset_eval.json", eval_out)
             run_receipts.append(
                 {
                     "dataset": ds,
@@ -161,7 +171,8 @@ def run_openset_suite(
             fused_rows = [r for r in eval_out["rows"] if r["head"] == "fused"]
             msg = " | ".join(
                 f"{r['method']}: F1={r['known_macro_f1_pct']:.2f}% OS*={r['osstar_pct']:.2f}% "
-                f"UR={r['unknown_recall_pct']:.2f}% HOS={r['hos_pct']:.2f}% AUC={r['auroc_pct']:.2f}%"
+                f"UR={r['unknown_recall_pct']:.2f}% HOS={r['hos_pct']:.2f}% AUC={r['auroc_pct']:.2f}% "
+                f"cOA={r['closed_oa_pct']:.2f}%"
                 for r in fused_rows
             )
             print(f"[OpenSet] {ds} s{seed} ({wall:.1f}s) -> {msg}", flush=True)
@@ -169,15 +180,14 @@ def run_openset_suite(
                 torch.cuda.empty_cache()
 
     summary_rows = aggregate_openset_rows(per_seed_rows)
-    _write_csv(out_dir / "openset_per_seed.csv", per_seed_rows)
-    _write_csv(out_dir / "openset_summary.csv", summary_rows)
-
     payload = {
         "protocol": {
             "name": "wp09_real_openset_holdout_v1",
-            "datasets": list(OPENSET_DATASETS),
+            "datasets": list(datasets),
             "seeds": list(seeds),
             "known_coverage": known_coverage,
+            "lr": lr,
+            "head_lr": head_lr,
             "unknown_training_excluded": True,
             "unknown_normalization_excluded": True,
             "unknown_calibration_excluded": True,
@@ -188,7 +198,10 @@ def run_openset_suite(
         "summary": summary_rows,
         "per_seed": per_seed_rows,
     }
-    write_json(out_dir / "openset_summary.json", payload)
+    if write_aggregate:
+        _write_csv(out_dir / "openset_per_seed.csv", per_seed_rows)
+        _write_csv(out_dir / "openset_summary.csv", summary_rows)
+        write_json(out_dir / "openset_summary.json", payload)
     return payload
 
 
@@ -348,9 +361,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--expected-commit")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seeds", type=int, nargs="+", default=list(DEFAULT_SEEDS))
+    parser.add_argument("--datasets", nargs="+", default=list(OPENSET_DATASETS))
     parser.add_argument("--holdout", nargs="*", default=None)
     parser.add_argument("--openset-epochs", type=int, default=120)
     parser.add_argument("--openset-steps-per-epoch", type=int, default=4)
+    parser.add_argument("--openset-lr", type=float, default=3e-4)
+    parser.add_argument("--openset-head-lr", type=float, default=1.5e-3)
+    parser.add_argument("--no-aggregate", action="store_true")
     parser.add_argument("--val-interval", type=int, default=10)
     parser.add_argument("--known-coverage", type=float, default=0.95)
     parser.add_argument("--tta-epochs", type=int, default=120)
@@ -390,6 +407,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         run_openset_suite(
             args.data_root,
             out_dir,
+            datasets=args.datasets,
             seeds=args.seeds,
             device=args.device,
             holdout_overrides=holdout_overrides,
@@ -397,6 +415,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             steps_per_epoch=args.openset_steps_per_epoch,
             val_interval=args.val_interval,
             known_coverage=args.known_coverage,
+            lr=args.openset_lr,
+            head_lr=args.openset_head_lr,
+            write_aggregate=not args.no_aggregate,
         )
         receipt["openset_completed"] = True
     if args.mode in ("tta", "all"):
