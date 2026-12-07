@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "as_of": "2026-12-06",
-  "issue": 545,
-  "development_branch": "codex/wp12-pr546-integration-20261206",
+  "as_of": "2026-12-07",
+  "issue": 552,
+  "development_branch": "codex/wp12-q1-status-projection-20261207",
   "main_repair_branch": "codex/issue-167-main-cache-repair",
   "main_snapshot": "5177f570c5ba8d25eaa71517386a20fa39789451",
   "main_merge": "reviewed_batches_merged",
@@ -83,6 +83,41 @@
     "tests/test_integrated_deployment_cli.py"
   ],
   "modules": [
+    {
+      "id": "WP12 十二月一区冲刺状态总投影与双论文交付",
+      "state": "12-06~12-07 新增 11 个验收分支均已推送并完成 ls-remote 核验；Paper 1 012 与 Paper 2 010 已产出",
+      "evidence": "在 d8f086d4 基础上登记：WP10 NVML 68 扫实测（aa86c934，FP32 2.20x / INT8 2.09x）、WP06 徐州/洪湖 --edge-disjoint 契约解锁（f5cd0d36，96.8% / 95.5%）、WP10 --align16-profile RTX 4090 CUTLASS TensorOp S8（e44fa8f6，aten::_int_mm=3）、M4-S2 1803→2103 续训（5dd4e04f，97.7823%）、Paper 1 尾部余弦退火 2103→2253 + Spatial-Disjoint + 锁定测试集（c436ac8d，macro Test OA 98.06%，洪湖 96.29% OA / 94.96% AA）、Paper 1 6 个外部 SOTA × 3 景 × 3 种子 + RTX 4090 全图时延（84a9b01c，我方 70.07 ms 快于 patch SOTA 16.6x–51.0x）、Paper 1 012 IEEE TGRS 双栏稿（85668af0，10 页正文 + 2 页补充材料）、Paper 2 108 组 6 任务 6 方法无监督跨传感器基准（94a35dee，WSP-CGA 唯一正向均值 OA +6.52 pp 且 6/6 正向 F1）、Paper 2 240 组全量训练（5d569296，含官方 Zenodo HyRANK Dioni↔Loukia 与 WHU-Hi-HanChuan，GPU 0 稳定续跑中）与 Paper 2 010 双栏稿（612e3617）。",
+      "remaining": "等待 GPU 0 240 组全量训练与 WSP-CGA 消融/t-SNE 完成后一键刷新 Paper 2 011；WP09 开放集未知类留出与 TTA 流顺序真机评估为下一优先缺口；main 合并待用户审阅，专用 CI 运行器仍为 registration_required。",
+      "report": "research/项目开发交接_20261207.md"
+    },
+    {
+      "id": "WP05/Paper 2 跨传感器 WSP-CGA 108 组实测与 240 组全量训练（含官方 HyRANK）",
+      "state": "108 组基准已验收推送（WSP-CGA 唯一正向均值 OA +6.52 pp）；240 组全量训练（含 HyRANK）正在 LXC GPU 0 运行",
+      "evidence": "分支 codex/paper2-q1-cross-sensor-benchmark-20261207（94a35dee，pytest 9/9，check_repository passed）：6 项跨场景/跨传感器/SRF 偏移任务 × 6 方法 × 3 种子共 108 次 RTX 4090 运行，零目标标签；AdaBN/CORAL/MMD/DANN 均为负迁移（-3.85 至 -8.32 pp），WSP-CGA 达 47.66% OA（+6.52 pp，超最佳外部 UDA +10.36 pp）且 6/6 任务 Macro-F1 全正向（+7.21 pp）。分支 codex/paper2-q1-fullscale-training-20261207（5d569296，pytest 10/10）已接入官方 Zenodo HyRANK（Dioni↔Loukia 176b 12 精确类）与 WHU-Hi-HanChuan（274b），240 组 120-epoch（0/5/10-shot）正在 GPU 0 断点续跑并由独立对话每小时巡检。",
+      "remaining": "等待 240 组全量训练完成及 WSP-CGA 组件/门控消融与 t-SNE/目标域分类图完成后刷新 Paper 2 011。",
+      "report": "research/项目开发交接_20261207.md"
+    },
+    {
+      "id": "WP04/Paper 1 尾部余弦退火、Spatial-Disjoint、6-SOTA 对照与锁定测试集",
+      "state": "全部实测闭环并通过 LXC 验收，Paper 1 012 IEEE TGRS 双栏稿（10p+2p）已交付推送",
+      "evidence": "分支 codex/paper1-q1-tail-anneal-20261206（c436ac8d，CPU 18/18 & GPU 18/18）：step2253_cosine 通过 13/13 门禁，验证 macroOA 97.8337%，消除 s64 洪湖边界抖动（+2.00 pp AA）；Spatial-Disjoint 3 种子在 PaviaU +2.11 pp、徐州 +0.45 pp / +1.73 pp AA、洪湖 NLL -0.188；锁定测试集 macro Test OA 98.06%（PaviaU 99.04%、徐州 98.84%、洪湖 96.29% OA / 94.96% AA / 93.05% F1，较原 3-head 基线洪湖 +5.65 pp OA / +7.74 pp F1）。分支 codex/paper1-q1-sota-baselines-20261206（84a9b01c，54 次 RTX 4090 运行）：单统一多传感器模型超越 SpectralFormer（+3.29 pp）与 MambaHSI（+1.04 pp，洪湖 AA +11.36 pp），洪湖 AA 超越 WFCG +3.27 pp，均值全图时延 70.07 ms 快于 patch SOTA 16.6x–51.0x。",
+      "remaining": "无核心实验缺口；待用户审阅 012_Paper1_IEEE_TGRS_Main.docx 后可直接投稿。",
+      "report": "research/项目开发交接_20261207.md"
+    },
+    {
+      "id": "WP10 进程内 NVML 全事务加速与 Align-16 RTX 4090 CUTLASS TensorOp S8",
+      "state": "两项真机部署闭环均已通过 LXC 验收并推送标签",
+      "evidence": "分支 codex/wp10-nvml-paired-20261204（aa86c934，68 扫 1,020 精确哈希）：进程内 NVML 将遥测占比由 54.41% 降至 0.17%（FP32）与 50.37% 降至 1.96%（INT8），暖态全事务提速 FP32 2.20x（1353.90→614.10 ms）/ INT8 2.09x（1366.38→653.52 ms）。分支 codex/wp10-align16-compact-cuda-int8-20261206（e44fa8f6，CPU 52/52 & GPU 4 20/20）：可选 --align16-profile（128→112 通道，参数 -5.01%，载荷 -12.94%）在 RTX 4090 上首次实测触发 native CUTLASS TensorOp S8 GEMM（aten::_int_mm = 3）。",
+      "remaining": "将 CUTLASS S8 进一步扩展至稀疏图聚合内核留作后续工作。",
+      "report": "research/项目开发交接_20261207.md"
+    },
+    {
+      "id": "WP06 徐州与洪湖边不交结构契约解锁",
+      "state": "根因定位、可选 --edge-disjoint / --edge-budget 契约与 34/34 pytest 通过并推送",
+      "evidence": "分支 codex/wp06-xuzhou-honghu-contract-20261206（f5cd0d36，34/34 pytest，check_repository passed）：定位 3x3 网格无法容纳两个顶点不交 K_{2,2} 导致原契约 0% 可行；新增可选 --edge-disjoint（默认关闭，100% 兼容旧行为），保留全部度数/距离/权重/行质量不变量，解锁徐州 150/155（96.8%）与洪湖 315/330（95.5%）。",
+      "remaining": "解锁契约后的徐州/洪湖真机固定删边重训可按需排期。",
+      "report": "research/项目开发交接_20261207.md"
+    },
     {
       "id": "WP12 十二月交接整合审阅",
       "state": "草稿 PR #546 已合入 #545 全量 CPU 回归修复并投影最新状态；main 合并待用户评审",
