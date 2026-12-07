@@ -542,13 +542,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for r in records:
         by_vt.setdefault((r["variant"], r["task"]), []).append(r)
 
+    def _m(x: Dict[str, Any]) -> Dict[str, Any]:
+        return x["metrics"] if "metrics" in x else x
+
     per_task_table: Dict[str, Dict[str, Dict[str, float]]] = {}
     for (v, t), recs in by_vt.items():
         per_task_table.setdefault(v, {})[t] = {
-            "oa_mean": round(float(np.mean([100.0 * x["metrics"]["oa"] for x in recs])), 2),
-            "oa_std": round(float(np.std([100.0 * x["metrics"]["oa"] for x in recs], ddof=0)), 2),
-            "aa_mean": round(float(np.mean([100.0 * x["metrics"]["aa"] for x in recs])), 2),
-            "macro_f1_mean": round(float(np.mean([100.0 * x["metrics"]["macro_f1"] for x in recs])), 2),
+            "oa_mean": round(float(np.mean([100.0 * _m(x)["oa"] for x in recs])), 2),
+            "oa_std": round(float(np.std([100.0 * _m(x)["oa"] for x in recs], ddof=0)), 2),
+            "aa_mean": round(float(np.mean([100.0 * _m(x)["aa"] for x in recs])), 2),
+            "macro_f1_mean": round(float(np.mean([100.0 * _m(x)["macro_f1"] for x in recs])), 2),
         }
 
     so_oa_map = {t: per_task_table["Source-Only"][t]["oa_mean"] for t in args.tasks}
