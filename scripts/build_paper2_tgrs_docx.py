@@ -48,28 +48,28 @@ from paper2_tgrs_tables import (  # noqa: E402
 
 def _method_equations() -> list[tuple[str, str]]:
     eq1 = (
-        m_sub(m_r("d"), m_r("H")) + m_r("(T(P_m), T(P_2m)) <= ")
-        + m_sub(m_r("ε"), m_r("CRS")) + m_r(",  m in {4, 8, 16, 32}")
+        m_sub(m_r("d"), m_r("H")) + m_r("(T(P_m),T(P_2m)) ≤ ")
+        + m_sub(m_r("ε"), m_r("CRS")) + m_r(", m∈{4,8,16,32}")
     )
     eq2 = (
         m_sub(m_r("W"), m_r("k,b")) + m_r(" = ")
         + m_frac(
-            m_r("exp(-0.5((λ_k - λ_b)/σ)^2)"),
-            m_r("Σ_j exp(-0.5((λ_k - λ_j)/σ)^2)"),
+            m_r("exp(-Δ") + m_sup(m_r("k,b"), m_r("2")) + m_r("/2σ²)"),
+            m_r("Σ_j exp(-Δ") + m_sup(m_r("k,j"), m_r("2")) + m_r("/2σ²)"),
         )
     )
     eq3 = (
         m_sub(m_r("δ"), m_r("μ")) + m_r(" = ")
-        + m_frac(m_r("mean(|μ_s - μ_t|)"), m_sub(m_r("σ"), m_r("s")))
-        + m_r(",   ") + m_sub(m_r("ρ"), m_r("σ")) + m_r(" = ")
+        + m_frac(m_r("‖μ_s - μ_t‖₁"), m_sub(m_r("σ"), m_r("s")))
+        + m_r(",  ") + m_sub(m_r("ρ"), m_r("σ")) + m_r(" = ")
         + m_frac(m_sub(m_r("σ"), m_r("t")), m_sub(m_r("σ"), m_r("s")))
     )
     eq4 = (
         m_sub(m_r("L"), m_r("WSP")) + m_r(" = ")
         + m_sub(m_r("L"), m_r("CE")) + m_r(" + ")
-        + m_sub(m_r("λ"), m_r("p")) + m_sub(m_r("L"), m_r("proto")) + m_r(" + ")
-        + m_sub(m_r("λ"), m_r("c")) + m_sub(m_r("L"), m_r("CORAL")) + m_r(" + ")
-        + m_sub(m_r("λ"), m_r("d")) + m_sub(m_r("L"), m_r("div"))
+        + m_sub(m_r("λ"), m_r("p")) + m_sub(m_r("L"), m_r("p")) + m_r(" + ")
+        + m_sub(m_r("λ"), m_r("c")) + m_sub(m_r("L"), m_r("c")) + m_r(" + ")
+        + m_sub(m_r("λ"), m_r("d")) + m_sub(m_r("L"), m_r("d"))
     )
     return [(eq1, "1"), (eq2, "2"), (eq3, "3"), (eq4, "4")]
 

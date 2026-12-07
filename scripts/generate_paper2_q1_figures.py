@@ -84,8 +84,9 @@ def make_fig2(out_dir: Path) -> None:
     ax1.grid(axis="y", linestyle="--", alpha=0.35)
     ax1.legend(ncol=3, fontsize=7.2, loc="upper left", frameon=True)
     ax1.set_title("(a) Per-Task Target OA Across 6 Transfer Scenarios", fontsize=9.2, fontweight="bold")
-    ax1.annotate("AdaBN -36.1 pp\ncollapse", xy=(1 - w, 36.65), xytext=(1.15, 48.0),
-                 arrowprops=dict(arrowstyle="->", color="#B03A2E", lw=1.0),
+    ax1.annotate("AdaBN -36.1 pp collapse", xy=(1 - w, 37.5), xytext=(1.30, 77.5),
+                 arrowprops=dict(arrowstyle="->", color="#B03A2E", lw=1.1),
+                 bbox=dict(boxstyle="round,pad=0.22", fc="white", ec="#B03A2E", alpha=0.92),
                  fontsize=7.0, color="#B03A2E", fontweight="bold")
 
     y = np.arange(len(f1_methods))
@@ -109,33 +110,34 @@ def make_fig2(out_dir: Path) -> None:
 
 
 def make_fig3(out_dir: Path) -> None:
-    fig, ax = plt.subplots(figsize=(7.6, 3.6))
-    ax.axvspan(0.50, 1.35, color="#FADBD8", alpha=0.35, label="Regime A: Severe Shift (δμ > 0.50 or ρσ < 0.95)")
-    ax.axhspan(0.45, 0.95, color="#FADBD8", alpha=0.20)
-    ax.add_patch(mpatches.Rectangle((0.0, 0.95), 0.50, 0.45, facecolor="#D4EFDF", alpha=0.45,
+    fig, ax = plt.subplots(figsize=(7.8, 3.7))
+    ax.axvspan(0.50, 1.85, color="#FADBD8", alpha=0.35, label="Regime A: Severe Shift (δμ > 0.50 or ρσ < 0.95)")
+    ax.axhspan(0.70, 0.95, color="#FADBD8", alpha=0.20)
+    ax.add_patch(mpatches.Rectangle((0.0, 0.95), 0.50, 0.40, facecolor="#D4EFDF", alpha=0.45,
                                     label="Regime B: Prior-Dominated (Frozen BN)"))
     ax.axvline(0.50, color="#922B21", linestyle="--", lw=1.2)
     ax.axhline(0.95, color="#922B21", linestyle="--", lw=1.2)
 
+    # Exact LXC measured unlabeled diagnostics (delta_mu, rho_sigma)
     pts = [
-        ("LK->HH (+13.8 pp)", 0.62, 0.82, "#C0392B"),
-        ("LK270->HH135 (+23.6 pp)", 0.78, 0.78, "#922B21"),
-        ("PU->XZ (+4.4 pp)", 1.05, 0.88, "#B03A2E"),
-        ("XZ->PU (+3.0 pp)", 0.92, 1.12, "#D35400"),
-        ("HH->LK (+3.8 pp F1, no collapse)", 0.24, 1.16, "#1E8449"),
-        ("HH270->LK135 (+3.6 pp F1)", 0.30, 1.08, "#145A32"),
+        ("LK->HH (+13.8 pp)", 0.153, 0.835, "#C0392B", (8, -12)),
+        ("LK270->HH135 (+23.6 pp)", 0.144, 0.868, "#922B21", (8, 5)),
+        ("PU->XZ (+4.4 pp)", 1.247, 0.812, "#B03A2E", (-72, 9)),
+        ("XZ->PU (+3.0 pp)", 1.536, 1.231, "#D35400", (-85, -14)),
+        ("HH->LK (+3.8 pp F1)", 0.184, 1.198, "#1E8449", (8, -12)),
+        ("HH270->LK135 (+3.6 pp F1)", 0.174, 1.209, "#145A32", (8, 6)),
     ]
-    for lbl, dx, dr, col in pts:
+    for lbl, dx, dr, col, offset in pts:
         ax.scatter([dx], [dr], s=68, color=col, edgecolor="black", zorder=5)
-        ax.annotate(lbl, (dx, dr), xytext=(6, 5), textcoords="offset points", fontsize=7.4, fontweight="bold")
+        ax.annotate(lbl, (dx, dr), xytext=offset, textcoords="offset points", fontsize=7.3, fontweight="bold")
 
-    ax.set_xlim(0.05, 1.32)
-    ax.set_ylim(0.65, 1.32)
+    ax.set_xlim(0.02, 1.80)
+    ax.set_ylim(0.74, 1.32)
     ax.set_xlabel("Unlabeled Normalized Mean Shift (δμ)", fontsize=8.8)
     ax.set_ylabel("Unlabeled Dynamic-Range Ratio (ρσ = σ_tgt / σ_src)", fontsize=8.8)
-    ax.set_title("Label-Free Radiometric-Shift Gating Separation Across Six Transfer Tasks",
-                 fontsize=9.5, fontweight="bold")
-    ax.legend(fontsize=7.3, loc="lower left")
+    ax.set_title("Measured Label-Free Radiometric-Shift Gating Across Six Transfer Tasks",
+                 fontsize=9.4, fontweight="bold")
+    ax.legend(fontsize=7.2, loc="upper right")
     ax.grid(True, linestyle=":", alpha=0.4)
     fig.tight_layout()
     _save_all(fig, out_dir, "Fig3_Paper2_Radiometric_Gate")
