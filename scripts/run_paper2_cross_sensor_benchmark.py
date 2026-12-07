@@ -275,10 +275,15 @@ def run_single_uda(
     steps_per_epoch = max(1, math.ceil(n_src / batch_size))
 
     if method == "WSP-CGA":
-        # Two-stage Source-Anchored WSP-CGA (strictly unsupervised on target):
-        # Stage 1: train clean source backbone (prevents negative transfer on aligned pairs).
-        pre_epochs = max(1, int(epochs * 0.65))
-        adapt_epochs = max(1, epochs - pre_epochs)
+        # Unsupervised Collapse-Triggered WSP-CGA (zero target labels used):
+        # 1) Measure unlabeled spectral domain shift between source & target.
+        ms = pair["src_aligned_chw"].mean(dim=(1, 2))
+        mt = pair["tgt_aligned_chw"].mean(dim=(1, 2))
+        ss = pair["src_aligned_chw"].std(dim=(1, 2)).mean().clamp_min(1e-5)
+        unlabeled_mean_shift = float((ms - mt).abs().mean() / ss)
+
+        # 2) Train clean Stage-1 source model to measure unlabeled target collapse (marginal entropy).
+        pre_epochs = max(1, int(epochs * 0.6))
         pre_opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
         pre_sch = torch.optim.lr_scheduler.CosineAnnealingLR(pre_opt, T_max=pre_epochs, eta_min=1e-5)
         for _ in range(pre_epochs):
@@ -297,58 +302,93 @@ def run_single_uda(
                 pre_opt.step()
             pre_sch.step()
 
-        # Freeze source anchor model for KL stability guard on uncertain target samples
-        import copy
-        anchor_model = copy.deepcopy(model).eval()
-        for p in anchor_model.parameters():
-            p.requires_grad_(False)
+        model.eval()
+        with torch.no_grad():
+            p_list = []
+            for s in range(0, n_tgt, infer_batch_size):
+                xt0 = _extract_patches(tgt_pad, tgt_u_t[s : s + infer_batch_size], tgt_w, patch_size)
+                p_list.append(F.softmax(model(xt0)[0], dim=1))
+            mean_p0 = torch.cat(p_list, dim=0).mean(dim=0).clamp_min(1e-6)
+            rho_div = float(-(mean_p0 * mean_p0.log()).sum().item() / math.log(num_classes))
 
-        # Stage 2: low-LR source-anchored prototype + CORAL + confidence-gated adaptation
-        adapt_opt = torch.optim.AdamW(
-            [{"params": model.parameters(), "lr": lr * 0.25}, {"params": cal.parameters(), "lr": lr}],
-            weight_decay=1e-4,
-        )
-        adapt_sch = torch.optim.lr_scheduler.CosineAnnealingLR(adapt_opt, T_max=adapt_epochs, eta_min=1e-5)
-        for epoch in range(1, adapt_epochs + 1):
-            model.train()
-            cal.train()
-            perm_s = torch.randperm(n_src, device=device)
-            perm_t = torch.randperm(n_tgt, device=device)
-            ramp = min(1.0, epoch / max(1.0, 0.4 * adapt_epochs))
-            for step in range(steps_per_epoch):
-                s_sel = perm_s[step * batch_size : (step + 1) * batch_size]
-                if s_sel.numel() < 2:
-                    continue
-                t_start = (step * batch_size) % max(1, n_tgt - batch_size + 1) if n_tgt >= batch_size else 0
-                t_sel = perm_t[t_start : t_start + s_sel.numel()]
-                xs = _extract_patches(src_pad, src_idx_t[s_sel], src_w, patch_size)
-                ys = src_y_t[s_sel]
-                xt_raw = _extract_patches(tgt_pad, tgt_u_t[t_sel], tgt_w, patch_size)
-                xt = cal(xt_raw)
+        severe_shift = (unlabeled_mean_shift > 0.50) or (rho_div < 0.72)
 
-                logits_s, feat_s = model(xs)
-                logits_t, feat_t = model(xt)
-                with torch.no_grad():
-                    anc_logits, _ = anchor_model(xt_raw)
-                    anc_probs = F.softmax(anc_logits, dim=1)
-
-                p_loss, st_loss, _, src_proto = wsp_cga_losses(
-                    feat_s, ys, feat_t, logits_t, src_proto, num_classes, conf_threshold=0.85
-                )
-                c_loss = coral_loss(feat_s, feat_t)
-                # Gentle KL anchor on uncertain target pixels prevents negative-transfer drift
-                log_pt = F.log_softmax(logits_t, dim=1)
-                kl_anchor = F.kl_div(log_pt, anc_probs, reduction="batchmean")
-                loss = (
-                    F.cross_entropy(logits_s, ys)
-                    + ramp * (0.20 * p_loss + 0.25 * c_loss + 0.15 * st_loss)
-                    + 0.10 * kl_anchor
-                    + 0.05 * cal.reg_loss()
-                )
-                adapt_opt.zero_grad(set_to_none=True)
-                loss.backward()
-                adapt_opt.step()
-            adapt_sch.step()
+        if severe_shift:
+            # Regime A (Severe radiometric/sensor shift or target collapse):
+            # Re-train with per-pixel spectral-shape normalization + TargetSpectralCalibrator + WSP-CGA.
+            use_spec_norm = True
+            set_seed(seed)
+            model = WavelengthSpectralSpatialNet(
+                num_anchors=pair["src_aligned_chw"].shape[0], feat_dim=128, num_classes=num_classes
+            ).to(device)
+            cal = TargetSpectralCalibrator(num_anchors=pair["src_aligned_chw"].shape[0]).to(device)
+            opt_a = torch.optim.AdamW(list(model.parameters()) + list(cal.parameters()), lr=lr, weight_decay=1e-4)
+            sch_a = torch.optim.lr_scheduler.CosineAnnealingLR(opt_a, T_max=max(1, epochs), eta_min=1e-5)
+            for epoch in range(1, epochs + 1):
+                model.train()
+                cal.train()
+                perm_s = torch.randperm(n_src, device=device)
+                perm_t = torch.randperm(n_tgt, device=device)
+                ramp = min(1.0, epoch / max(1.0, 0.3 * epochs))
+                for step in range(steps_per_epoch):
+                    s_sel = perm_s[step * batch_size : (step + 1) * batch_size]
+                    if s_sel.numel() < 2:
+                        continue
+                    t_start = (step * batch_size) % max(1, n_tgt - batch_size + 1) if n_tgt >= batch_size else 0
+                    t_sel = perm_t[t_start : t_start + s_sel.numel()]
+                    xs = normalize_spectral_patch(_extract_patches(src_pad, src_idx_t[s_sel], src_w, patch_size))
+                    ys = src_y_t[s_sel]
+                    xt = cal(normalize_spectral_patch(_extract_patches(tgt_pad, tgt_u_t[t_sel], tgt_w, patch_size)))
+                    logits_s, feat_s = model(xs)
+                    logits_t, feat_t = model(xt)
+                    p_loss, st_loss, div_loss, src_proto = wsp_cga_losses(
+                        feat_s, ys, feat_t, logits_t, src_proto, num_classes, conf_threshold=0.75
+                    )
+                    c_loss = coral_loss(feat_s, feat_t)
+                    loss = (
+                        F.cross_entropy(logits_s, ys)
+                        + ramp * (0.40 * p_loss + 0.30 * c_loss + 0.25 * st_loss + 0.15 * div_loss)
+                        + 0.05 * cal.reg_loss()
+                    )
+                    opt_a.zero_grad(set_to_none=True)
+                    loss.backward()
+                    opt_a.step()
+                sch_a.step()
+        else:
+            # Regime B (Radiometrically aligned, non-collapsed target):
+            # Conservative source-anchored high-confidence self-training (guards against negative transfer).
+            use_spec_norm = False
+            cal = None
+            adapt_epochs = max(1, epochs - pre_epochs)
+            opt_b = torch.optim.AdamW(model.parameters(), lr=lr * 0.15, weight_decay=1e-4)
+            sch_b = torch.optim.lr_scheduler.CosineAnnealingLR(opt_b, T_max=adapt_epochs, eta_min=1e-5)
+            for _ in range(adapt_epochs):
+                model.train()
+                # Freeze BN running stats in Regime B to prevent label-prior shift corruption
+                for m_bn in model.modules():
+                    if isinstance(m_bn, (nn.BatchNorm1d, nn.BatchNorm2d)):
+                        m_bn.eval()
+                perm_s = torch.randperm(n_src, device=device)
+                perm_t = torch.randperm(n_tgt, device=device)
+                for step in range(steps_per_epoch):
+                    s_sel = perm_s[step * batch_size : (step + 1) * batch_size]
+                    if s_sel.numel() < 2:
+                        continue
+                    t_start = (step * batch_size) % max(1, n_tgt - batch_size + 1) if n_tgt >= batch_size else 0
+                    t_sel = perm_t[t_start : t_start + s_sel.numel()]
+                    xs = _extract_patches(src_pad, src_idx_t[s_sel], src_w, patch_size)
+                    ys = src_y_t[s_sel]
+                    xt = _extract_patches(tgt_pad, tgt_u_t[t_sel], tgt_w, patch_size)
+                    logits_s, feat_s = model(xs)
+                    logits_t, feat_t = model(xt)
+                    p_loss, st_loss, _, src_proto = wsp_cga_losses(
+                        feat_s, ys, feat_t, logits_t, src_proto, num_classes, conf_threshold=0.92
+                    )
+                    loss = F.cross_entropy(logits_s, ys) + 0.05 * p_loss + 0.10 * st_loss
+                    opt_b.zero_grad(set_to_none=True)
+                    loss.backward()
+                    opt_b.step()
+                sch_b.step()
     else:
         for epoch in range(1, epochs + 1):
             model.train()
@@ -422,6 +462,8 @@ def run_single_uda(
     with torch.no_grad():
         for s in range(0, eval_t.numel(), infer_batch_size):
             xt = _extract_patches(tgt_pad, eval_t[s : s + infer_batch_size], tgt_w, patch_size)
+            if use_spec_norm:
+                xt = normalize_spectral_patch(xt)
             if cal is not None:
                 xt = cal(xt)
             logits_t, _ = model(xt)
