@@ -207,6 +207,7 @@ class WP09RealTTAStreamTests(unittest.TestCase):
                     stream.append((ds, f"{ds}_{tid}", frame, truth))
 
             # Verify bitwise equivalence with evaluate_tta.run_online pre-update predictions.
+            frozen_preds = None
             for mode in MODES:
                 for reset in ("episodic", "continual"):
                     online_preds = []
@@ -243,11 +244,17 @@ class WP09RealTTAStreamTests(unittest.TestCase):
                     self.assertFalse(res["target_labels_accessed_during_adapt"])
                     self.assertTrue(res["source_weights_unchanged"])
                     if mode == "frozen":
+                        if reset == "continual":
+                            frozen_preds = anchor_preds
                         self.assertEqual(res["optimizer_updates"], 0)
                         self.assertEqual(res["statistics_updates"], 0)
                         self.assertEqual(res["anchors"]["fused"]["initial"], res["anchors"]["fused"]["final"])
                     elif reset == "continual":
-                        self.assertNotEqual(res["anchors"]["fused"]["initial"], res["anchors"]["fused"]["final"])
+                        if mode == "statistics":
+                            self.assertEqual(res["statistics_updates"], len(stream))
+                        else:
+                            self.assertEqual(res["optimizer_updates"], len(stream))
+                        self.assertFalse(np.array_equal(anchor_preds[-1][0], frozen_preds[-1][0]))
 
             # Verify target label injection into observation frame is rejected before adaptation.
             bad_stream = list(stream)
