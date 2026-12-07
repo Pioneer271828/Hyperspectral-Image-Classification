@@ -543,7 +543,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         by_vt.setdefault((r["variant"], r["task"]), []).append(r)
 
     def _m(x: Dict[str, Any]) -> Dict[str, Any]:
-        return x["metrics"] if "metrics" in x else x
+        if "metrics" in x:
+            return x["metrics"]
+        if "target" in x:
+            return x["target"]
+        return x
 
     per_task_table: Dict[str, Dict[str, Dict[str, float]]] = {}
     for (v, t), recs in by_vt.items():
