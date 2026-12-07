@@ -313,8 +313,10 @@ def _evaluate_model(
     num_classes: int,
     use_spec_norm: bool,
     device: torch.device,
-    infer_batch_size: int = 2048,
+    infer_batch_size: int = 512,
 ) -> Dict[str, Any]:
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
     model.eval()
     if cal is not None:
         cal.eval()
@@ -762,6 +764,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--tgt-unlabeled-count", type=int, default=10000)
     p.add_argument("--device", type=str, default="cuda:0")
     p.add_argument("--gpu-label", type=str, default=os.environ.get("CUDA_VISIBLE_DEVICES", "0"))
+    p.add_argument("--resume", action="store_true", help="Skip already-completed run JSONs (enabled by default)")
     p.add_argument("--aggregate-only", action="store_true")
     return p.parse_args(argv)
 
@@ -878,6 +881,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
             run_file.parent.mkdir(parents=True, exist_ok=True)
             run_file.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
 
             completed += 1
             executed_this_session += 1
