@@ -64,13 +64,24 @@ def test_multiscale_resattn_backbone_forward_and_grad():
 
 
 def test_hyrank_detection_and_shared_mapping(tmp_path: Path):
-    savemat(str(tmp_path / "Dioni.mat"), {"Dioni": np.zeros((8, 8, 12), dtype=np.float32)})
-    savemat(str(tmp_path / "Dioni_gt_out68.mat"), {"Dioni_gt_out68": np.array([[0, 1, 2], [3, 5, 0]], dtype=np.int64)})
-    savemat(str(tmp_path / "Loukia.mat"), {"Loukia": np.zeros((8, 8, 12), dtype=np.float32)})
-    savemat(str(tmp_path / "Loukia_gt_out68.mat"), {"Loukia_gt_out68": np.array([[0, 1, 3], [4, 5, 0]], dtype=np.int64)})
+    import tifffile
 
-    files = find_hyrank_files(tmp_path)
-    assert files is not None
+    tif_dir = tmp_path / "tif_case"
+    tif_dir.mkdir()
+    tifffile.imwrite(str(tif_dir / "Dioni.tif"), np.zeros((8, 8, 12), dtype=np.int16))
+    tifffile.imwrite(str(tif_dir / "Dioni_GT.tif"), np.array([[0, 1, 2], [3, 5, 0]], dtype=np.int8))
+    tifffile.imwrite(str(tif_dir / "Loukia.tif"), np.zeros((8, 8, 12), dtype=np.int16))
+    tifffile.imwrite(str(tif_dir / "Loukia_GT.tif"), np.array([[0, 1, 3], [4, 5, 0]], dtype=np.int8))
+    assert find_hyrank_files(tif_dir) is not None
+
+    mat_dir = tmp_path / "mat_case"
+    mat_dir.mkdir()
+    savemat(str(mat_dir / "Dioni.mat"), {"Dioni": np.zeros((8, 8, 12), dtype=np.float32)})
+    savemat(str(mat_dir / "Dioni_gt_out68.mat"), {"Dioni_gt_out68": np.array([[0, 1, 2], [3, 5, 0]], dtype=np.int64)})
+    savemat(str(mat_dir / "Loukia.mat"), {"Loukia": np.zeros((8, 8, 12), dtype=np.float32)})
+    savemat(str(mat_dir / "Loukia_gt_out68.mat"), {"Loukia_gt_out68": np.array([[0, 1, 3], [4, 5, 0]], dtype=np.int64)})
+    assert find_hyrank_files(mat_dir) is not None
+
     mapping, names = build_hyrank_shared_mapping(
         np.array([[0, 1, 2], [3, 5, 0]]), np.array([[0, 1, 3], [4, 5, 0]])
     )

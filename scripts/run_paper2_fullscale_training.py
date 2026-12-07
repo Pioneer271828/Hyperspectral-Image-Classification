@@ -121,14 +121,27 @@ def _find_first_mat_array(mat_dict: Dict[str, Any], ndim: int) -> np.ndarray:
 def find_hyrank_files(hyrank_dir: Path) -> Optional[Dict[str, Path]]:
     if not hyrank_dir.exists():
         return None
-    mats = list(hyrank_dir.rglob("*.mat"))
-    d_img = next((p for p in mats if "dioni" in p.name.lower() and "gt" not in p.name.lower()), None)
-    d_gt = next((p for p in mats if "dioni" in p.name.lower() and "gt" in p.name.lower()), None)
-    l_img = next((p for p in mats if "loukia" in p.name.lower() and "gt" not in p.name.lower()), None)
-    l_gt = next((p for p in mats if "loukia" in p.name.lower() and "gt" in p.name.lower()), None)
-    if d_img and d_gt and l_img and l_gt:
-        return {"dioni_img": d_img, "dioni_gt": d_gt, "loukia_img": l_img, "loukia_gt": l_gt}
+    for ext in ("*.tif", "*.tiff", "*.mat"):
+        files = sorted(hyrank_dir.rglob(ext))
+        d_img = next((p for p in files if "dioni" in p.name.lower() and "gt" not in p.name.lower()), None)
+        d_gt = next((p for p in files if "dioni" in p.name.lower() and "gt" in p.name.lower()), None)
+        l_img = next((p for p in files if "loukia" in p.name.lower() and "gt" not in p.name.lower()), None)
+        l_gt = next((p for p in files if "loukia" in p.name.lower() and "gt" in p.name.lower()), None)
+        if d_img and d_gt and l_img and l_gt:
+            return {"dioni_img": d_img, "dioni_gt": d_gt, "loukia_img": l_img, "loukia_gt": l_gt}
     return None
+
+
+def _load_hyrank_array(path: Path, ndim: int) -> np.ndarray:
+    if path.suffix.lower() in (".tif", ".tiff"):
+        import tifffile
+
+        arr = np.asarray(tifffile.imread(str(path)))
+        if ndim == 3 and arr.ndim == 3 and arr.shape[0] < arr.shape[1] and arr.shape[0] < arr.shape[2]:
+            # Convert (C, H, W) to (H, W, C) if stored band-first
+            arr = np.transpose(arr, (1, 2, 0))
+        return arr
+    return _find_first_mat_array(loadmat(str(path)), ndim)
 
 
 def _project_cube_to_anchors(
@@ -204,11 +217,11 @@ def load_fullscale_pair(
     elif task in HYRANK_TASKS:
         files = find_hyrank_files(Path(paths["hyrank_dir"]))
         if files is None:
-            raise FileNotFoundError(f"HyRANK .mat files not found under {paths['hyrank_dir']}")
-        d_c = np.asarray(_find_first_mat_array(loadmat(str(files["dioni_img"])), 3), dtype=np.float32)
-        d_raw = np.asarray(_find_first_mat_array(loadmat(str(files["dioni_gt"])), 2), dtype=np.int64)
-        l_c = np.asarray(_find_first_mat_array(loadmat(str(files["loukia_img"])), 3), dtype=np.float32)
-        l_raw = np.asarray(_find_first_mat_array(loadmat(str(files["loukia_gt"])), 2), dtype=np.int64)
+            raise FileNotFoundError(f"HyRANK .tif/.mat files not found under {paths['hyrank_dir']}")
+        d_c = np.asarray(_load_hyrank_array(files["dioni_img"], 3), dtype=np.float32)
+        d_raw = np.asarray(_load_hyrank_array(files["dioni_gt"], 2), dtype=np.int64)
+        l_c = np.asarray(_load_hyrank_array(files["loukia_img"], 3), dtype=np.float32)
+        l_raw = np.asarray(_load_hyrank_array(files["loukia_gt"], 2), dtype=np.int64)
         mapping, class_names = build_hyrank_shared_mapping(d_raw, l_raw)
         d_g = remap_labels(d_raw, mapping)
         l_g = remap_labels(l_raw, mapping)
