@@ -31,6 +31,7 @@ from evaluation.wp09_real_tta_stream import (
     run_tta_stream_with_anchors,
     train_tta_source,
 )
+from loadData.spatial_tiles import tile_slice
 from model.VCASAHGCN import MultiDatasetVCASAHGCN
 from scripts.run_wp09_real_eval import _compute_order_sensitivity
 
