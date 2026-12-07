@@ -103,10 +103,10 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def write_progress_atomic(out_dir: Path, payload: Dict[str, Any]) -> None:
+def write_progress_atomic(out_dir: Path, payload: Dict[str, Any], filename: str = "progress.json") -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    tmp = out_dir / "progress.json.tmp"
-    dst = out_dir / "progress.json"
+    tmp = out_dir / f"{filename}.tmp"
+    dst = out_dir / filename
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     os.replace(tmp, dst)
 
@@ -764,6 +764,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--tgt-unlabeled-count", type=int, default=10000)
     p.add_argument("--device", type=str, default="cuda:0")
     p.add_argument("--gpu-label", type=str, default=os.environ.get("CUDA_VISIBLE_DEVICES", "0"))
+    p.add_argument("--progress-name", type=str, default="progress.json")
     p.add_argument("--resume", action="store_true", help="Skip already-completed run JSONs (enabled by default)")
     p.add_argument("--aggregate-only", action="store_true")
     return p.parse_args(argv)
@@ -820,7 +821,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "current_run": None,
         "last_completed_run": None,
     }
-    write_progress_atomic(args.out_dir, progress)
+    write_progress_atomic(args.out_dir, progress, args.progress_name)
 
     completed = 0
     executed_this_session = 0
@@ -844,7 +845,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             pair = pair_cache[task]
             progress["current_run"] = f"{task}/{regime}/{method}/seed_{seed}"
             progress["updated_at"] = _now_iso()
-            write_progress_atomic(args.out_dir, progress)
+            write_progress_atomic(args.out_dir, progress, args.progress_name)
 
             if regime == "0-shot":
                 ckpt_path = (
@@ -913,7 +914,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     },
                 }
             )
-            write_progress_atomic(args.out_dir, progress)
+            write_progress_atomic(args.out_dir, progress, args.progress_name)
 
             # Periodically refresh live summary table
             if completed % 6 == 0 or completed == total_runs:
@@ -932,7 +933,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "macro_summary": summary["macro_summary"],
             }
         )
-        write_progress_atomic(args.out_dir, progress)
+        write_progress_atomic(args.out_dir, progress, args.progress_name)
         print("[ALL DONE] Paper 2 full-scale training completed.", flush=True)
         return 0
     except Exception as exc:
@@ -945,7 +946,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "traceback": traceback.format_exc(),
             }
         )
-        write_progress_atomic(args.out_dir, progress)
+        write_progress_atomic(args.out_dir, progress, args.progress_name)
         raise
 
 
