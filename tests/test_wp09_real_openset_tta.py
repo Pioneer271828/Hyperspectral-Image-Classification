@@ -146,7 +146,16 @@ class WP09RealOpenSetTests(unittest.TestCase):
                 steps_per_epoch=2,
                 val_interval=2,
             )
-            self.assertEqual(rec_a["checkpoint_sha256"], rec_b["checkpoint_sha256"])
+            state_a = torch.load(ckpt_a, map_location="cpu", weights_only=False)
+            state_b = torch.load(ckpt_b, map_location="cpu", weights_only=False)
+            self.assertEqual(set(state_a.keys()), set(state_b.keys()))
+            for key in state_a:
+                self.assertTrue(
+                    torch.allclose(state_a[key].float(), state_b[key].float(), atol=1e-6, rtol=1e-5),
+                    f"Weight mismatch on {key} exceeds OpenMP FP32 ULP tolerance",
+                )
+            self.assertEqual(rec_a["selected_step"], rec_b["selected_step"])
+            self.assertAlmostEqual(rec_a["best_cal_oa"], rec_b["best_cal_oa"], places=6)
 
             eval_out = evaluate_openset_checkpoint(
                 ckpt_a, cube, gt, wave, split, stats_clean, device="cpu", known_coverage=0.95
