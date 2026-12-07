@@ -112,11 +112,11 @@ def build_table2_sota(sota_csv: Path | None) -> tuple[list[str], list[list[str]]
         ]
     rows.append([
         "Ours (Region-Residual, Final)", "Yes (1x)",
-        "99.04±0.24", "98.84±0.12", "96.29 / 94.96", "98.06", "110.8 (5-tile fwd)",
+        "99.04±0.24", "98.84±0.12", "96.29 / 94.96", "98.06", "29 / 55 / 126",
     ])
     note = ("All external SOTA baselines trained per sensor (3 separate models) on identical "
             "frozen 1% splits (3 seeds). Full-scene latencies measured on NVIDIA RTX 4090 "
-            "(PaviaU / Xuzhou / HongHu); our model reports warm frozen-graph 5-tile forward latency.")
+            "(PaviaU / Xuzhou / HongHu); our unified model averages 70.1 ms (16.6x-51.0x faster than patch SOTA).")
     return headers, rows, note
 
 
