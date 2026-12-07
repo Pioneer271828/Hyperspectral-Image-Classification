@@ -272,54 +272,41 @@ def wsp_cga_losses(
     conf_threshold: float = 0.75,
     ema_momentum: float = 0.9,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Compute WSP-CGA class-conditional prototype alignment, confidence-gated ST, and marginal diversity."""
+    """Vectorized, zero-GPU-sync WSP-CGA prototype alignment, confidence-gated ST, and diversity loss."""
     sf_norm = F.normalize(src_feat, dim=1)
     tf_norm = F.normalize(tgt_feat, dim=1)
 
-    # Update source EMA prototypes
-    new_proto = src_proto.clone()
-    for c in range(num_classes):
-        mask = src_y == c
-        if mask.any():
-            mean_c = F.normalize(sf_norm[mask].mean(dim=0, keepdim=True), dim=1).squeeze(0)
-            if new_proto[c].abs().sum() == 0:
-                new_proto[c] = mean_c.detach()
-            else:
-                new_proto[c] = F.normalize(
-                    (ema_momentum * new_proto[c] + (1.0 - ema_momentum) * mean_c.detach()).unsqueeze(0),
-                    dim=1,
-                ).squeeze(0)
+    # 1. Vectorized EMA update of source class prototypes (zero host syncs)
+    src_oh = F.one_hot(src_y, num_classes=num_classes).float()  # (B, C)
+    src_cnt = src_oh.sum(dim=0, keepdim=True).t()  # (C, 1)
+    src_sum = src_oh.t() @ sf_norm.detach()  # (C, D)
+    has_src = (src_cnt > 0.5).float()
+    batch_proto = F.normalize(src_sum / src_cnt.clamp_min(1.0), dim=1)
+    prev_init = (src_proto.abs().sum(dim=1, keepdim=True) > 1e-6).float()
+    blended = F.normalize(ema_momentum * src_proto + (1.0 - ema_momentum) * batch_proto, dim=1)
+    updated = prev_init * blended + (1.0 - prev_init) * batch_proto
+    new_proto = (has_src * updated + (1.0 - has_src) * src_proto).detach()
 
     probs_t = F.softmax(tgt_logits, dim=1)
     conf, pseudo_y = probs_t.max(dim=1)
 
-    # 1. Class-conditional prototype alignment (soft confidence-weighted target prototypes -> source prototypes)
-    proto_loss = src_feat.new_tensor(0.0)
-    active = 0
-    for c in range(num_classes):
-        if new_proto[c].abs().sum() == 0:
-            continue
-        w_c = probs_t[:, c] * (conf >= 0.5).float()
-        w_sum = w_c.sum()
-        if w_sum > 1e-3:
-            t_proto_c = F.normalize((tf_norm * w_c.unsqueeze(1)).sum(dim=0, keepdim=True) / w_sum, dim=1).squeeze(0)
-            proto_loss = proto_loss + (t_proto_c - new_proto[c].detach()).pow(2).sum()
-            active += 1
-    if active > 0:
-        proto_loss = proto_loss / active
+    # 2. Vectorized class-conditional prototype alignment (soft confidence-weighted target -> source)
+    weights = probs_t * (conf >= 0.5).float().unsqueeze(1)  # (B, C)
+    w_sum = weights.sum(dim=0, keepdim=True).t()  # (C, 1)
+    tgt_proto = F.normalize((weights.t() @ tf_norm) / w_sum.clamp_min(1e-3), dim=1)  # (C, D)
+    active_mask = ((w_sum > 1e-3) & (new_proto.abs().sum(dim=1, keepdim=True) > 1e-6)).float().squeeze(1)
+    per_cls_sq = (tgt_proto - new_proto).pow(2).sum(dim=1)  # (C,)
+    proto_loss = (per_cls_sq * active_mask).sum() / active_mask.sum().clamp_min(1.0)
 
-    # 2. Confidence-gated self-training on high-confidence target samples
-    high_mask = conf >= conf_threshold
-    if high_mask.any():
-        st_loss = F.cross_entropy(tgt_logits[high_mask], pseudo_y[high_mask])
-    else:
-        st_loss = src_feat.new_tensor(0.0)
+    # 3. Vectorized confidence-gated self-training (zero host syncs)
+    high_mask = (conf >= conf_threshold).float()
+    per_sample_ce = F.cross_entropy(tgt_logits, pseudo_y, reduction="none")
+    st_loss = (per_sample_ce * high_mask).sum() / high_mask.sum().clamp_min(1.0)
 
-    # 3. Marginal entropy (class-balance diversity) regularization preventing single-class collapse
+    # 4. Marginal entropy (class-balance diversity) regularization preventing single-class collapse
     mean_p = probs_t.mean(dim=0).clamp_min(1e-6)
     marginal_entropy = -(mean_p * mean_p.log()).sum()
-    max_ent = math.log(num_classes)
-    div_loss = (max_ent - marginal_entropy).clamp_min(0.0)
+    div_loss = (math.log(num_classes) - marginal_entropy).clamp_min(0.0)
 
     return proto_loss, st_loss, div_loss, new_proto
 
