@@ -206,7 +206,7 @@ class DomainDiscriminator(nn.Module):
 
 
 class TargetSpectralCalibrator(nn.Module):
-    """Lightweight residual affine spectral-shift calibrator for WSP-CGA."""
+    """Lightweight residual affine spectral-shift calibrator initialized at exact identity."""
 
     def __init__(self, num_anchors: int = 64) -> None:
         super().__init__()
@@ -214,10 +214,10 @@ class TargetSpectralCalibrator(nn.Module):
         self.delta_bias = nn.Parameter(torch.zeros(1, num_anchors, 1, 1))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return x * (1.0 + 0.2 * torch.tanh(self.delta_scale)) + 0.2 * torch.tanh(self.delta_bias)
+        return x * (1.0 + 0.5 * torch.tanh(self.delta_scale)) + 0.5 * torch.tanh(self.delta_bias)
 
     def reg_loss(self) -> torch.Tensor:
-        return (self.delta_scale.pow(2).mean() + self.delta_bias.pow(2).mean())
+        return self.delta_scale.pow(2).mean() + self.delta_bias.pow(2).mean()
 
 
 # ---------------------------------------------------------------------------
