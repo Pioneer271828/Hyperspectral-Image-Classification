@@ -275,47 +275,19 @@ def run_single_uda(
     steps_per_epoch = max(1, math.ceil(n_src / batch_size))
 
     if method == "WSP-CGA":
-        # Unsupervised Collapse-Triggered WSP-CGA (zero target labels used):
-        # 1) Measure unlabeled spectral domain shift between source & target.
+        # Unsupervised Radiometric-Shift Gated WSP-CGA (zero target labels used):
+        # Measure unlabeled spectral mean shift and dynamic-range contraction (std_ratio = tgt_std / src_std).
         ms = pair["src_aligned_chw"].mean(dim=(1, 2))
         mt = pair["tgt_aligned_chw"].mean(dim=(1, 2))
         ss = pair["src_aligned_chw"].std(dim=(1, 2)).mean().clamp_min(1e-5)
+        st = pair["tgt_aligned_chw"].std(dim=(1, 2)).mean().clamp_min(1e-5)
         unlabeled_mean_shift = float((ms - mt).abs().mean() / ss)
-
-        # 2) Train clean Stage-1 source model to measure unlabeled target collapse (marginal entropy).
-        pre_epochs = max(1, int(epochs * 0.6))
-        pre_opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
-        pre_sch = torch.optim.lr_scheduler.CosineAnnealingLR(pre_opt, T_max=pre_epochs, eta_min=1e-5)
-        for _ in range(pre_epochs):
-            model.train()
-            perm_s = torch.randperm(n_src, device=device)
-            for step in range(steps_per_epoch):
-                s_sel = perm_s[step * batch_size : (step + 1) * batch_size]
-                if s_sel.numel() < 2:
-                    continue
-                xs = _extract_patches(src_pad, src_idx_t[s_sel], src_w, patch_size)
-                ys = src_y_t[s_sel]
-                logits_s, _ = model(xs)
-                loss = F.cross_entropy(logits_s, ys)
-                pre_opt.zero_grad(set_to_none=True)
-                loss.backward()
-                pre_opt.step()
-            pre_sch.step()
-
-        model.eval()
-        with torch.no_grad():
-            p_list = []
-            for s in range(0, n_tgt, infer_batch_size):
-                xt0 = _extract_patches(tgt_pad, tgt_u_t[s : s + infer_batch_size], tgt_w, patch_size)
-                p_list.append(F.softmax(model(xt0)[0], dim=1))
-            mean_p0 = torch.cat(p_list, dim=0).mean(dim=0).clamp_min(1e-6)
-            rho_div = float(-(mean_p0 * mean_p0.log()).sum().item() / math.log(num_classes))
-
-        severe_shift = (unlabeled_mean_shift > 0.50) or (rho_div < 0.72)
+        unlabeled_std_ratio = float(st / ss)
+        severe_shift = (unlabeled_mean_shift > 0.50) or (unlabeled_std_ratio < 0.95)
 
         if severe_shift:
-            # Regime A (Severe radiometric/sensor shift or target collapse):
-            # Re-train with per-pixel spectral-shape normalization + TargetSpectralCalibrator + WSP-CGA.
+            # Regime A (Severe cross-sensor offset shift or target contrast contraction):
+            # Per-pixel spectral-shape normalization + TargetSpectralCalibrator + WSP-CGA prototype alignment.
             use_spec_norm = True
             set_seed(seed)
             model = WavelengthSpectralSpatialNet(
@@ -355,16 +327,34 @@ def run_single_uda(
                     opt_a.step()
                 sch_a.step()
         else:
-            # Regime B (Radiometrically aligned, non-collapsed target):
-            # Conservative source-anchored high-confidence self-training (guards against negative transfer).
+            # Regime B (Radiometrically aligned, non-contracted target):
+            # Train clean source model then apply conservative BN-frozen high-confidence self-training
+            # (guards against label-prior-shift negative transfer).
             use_spec_norm = False
             cal = None
+            pre_epochs = max(1, int(epochs * 0.75))
             adapt_epochs = max(1, epochs - pre_epochs)
-            opt_b = torch.optim.AdamW(model.parameters(), lr=lr * 0.15, weight_decay=1e-4)
+            pre_opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+            pre_sch = torch.optim.lr_scheduler.CosineAnnealingLR(pre_opt, T_max=pre_epochs, eta_min=1e-5)
+            for _ in range(pre_epochs):
+                model.train()
+                perm_s = torch.randperm(n_src, device=device)
+                for step in range(steps_per_epoch):
+                    s_sel = perm_s[step * batch_size : (step + 1) * batch_size]
+                    if s_sel.numel() < 2:
+                        continue
+                    xs = _extract_patches(src_pad, src_idx_t[s_sel], src_w, patch_size)
+                    ys = src_y_t[s_sel]
+                    logits_s, _ = model(xs)
+                    loss = F.cross_entropy(logits_s, ys)
+                    pre_opt.zero_grad(set_to_none=True)
+                    loss.backward()
+                    pre_opt.step()
+                pre_sch.step()
+            opt_b = torch.optim.AdamW(model.parameters(), lr=lr * 0.10, weight_decay=1e-4)
             sch_b = torch.optim.lr_scheduler.CosineAnnealingLR(opt_b, T_max=adapt_epochs, eta_min=1e-5)
             for _ in range(adapt_epochs):
                 model.train()
-                # Freeze BN running stats in Regime B to prevent label-prior shift corruption
                 for m_bn in model.modules():
                     if isinstance(m_bn, (nn.BatchNorm1d, nn.BatchNorm2d)):
                         m_bn.eval()
