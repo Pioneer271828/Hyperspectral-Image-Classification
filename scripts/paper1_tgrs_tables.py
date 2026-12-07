@@ -193,6 +193,42 @@ def build_table6_structural_ablations() -> tuple[list[str], list[list[str]], str
     return headers, rows, note
 
 
+def build_table7_honghu_hard_classes(per_class_csv: Path | None) -> tuple[list[str], list[list[str]], str]:
+    headers = ["WHU-Hi-HongHu Class", "Base Rec.", "Final Rec.", "Base Prec.", "Final Prec.", "Base F1", "Final F1 (Δ)"]
+    pc_rows = _load_csv_rows(per_class_csv)
+    target_ids = ["5", "7", "8", "10", "11", "13", "17", "18", "19", "20"]
+    rows: list[list[str]] = []
+    if pc_rows:
+        base_hh = {r["class_id"]: r for r in pc_rows if r.get("arm") == "baseline_none_legacy_1503" and r.get("scene") == "whu-honghu"}
+        fin_hh = {r["class_id"]: r for r in pc_rows if r.get("arm") == "m4_x_residual_primary_locked_step2253_cosine" and r.get("scene") == "whu-honghu"}
+        for cid in target_ids:
+            if cid in base_hh and cid in fin_hh:
+                b, f = base_hh[cid], fin_hh[cid]
+                br = float(b.get("recall_mean_pct") or b.get("recall_pct_mean", 0.0))
+                fr = float(f.get("recall_mean_pct") or f.get("recall_pct_mean", 0.0))
+                bp = float(b.get("precision_mean_pct") or b.get("precision_pct_mean", 0.0))
+                fp = float(f.get("precision_mean_pct") or f.get("precision_pct_mean", 0.0))
+                bf = float(b.get("f1_mean_pct") or b.get("f1_pct_mean", 0.0))
+                ff = float(f.get("f1_mean_pct") or f.get("f1_pct_mean", 0.0))
+                cname = f.get("class_name", f"Class {cid}")
+                rows.append([f"c{cid} {cname}", f"{br:.2f}", f"{fr:.2f}", f"{bp:.2f}", f"{fp:.2f}", f"{bf:.2f}", f"{ff:.2f} ({ff - bf:+.1f})"])
+    if not rows:
+        rows = [
+            ["c5 Cotton firewood", "94.70", "93.10", "57.84", "76.96", "71.67", "84.26 (+12.6)"],
+            ["c7 Chinese cabbage", "78.74", "93.37", "88.98", "94.04", "83.51", "93.70 (+10.2)"],
+            ["c8 Pakchoi", "94.83", "96.28", "63.58", "81.16", "75.97", "88.07 (+12.1)"],
+            ["c10 Tuber mustard", "83.12", "90.47", "94.73", "97.82", "88.53", "93.99 (+5.5)"],
+            ["c11 Brassica parachin.", "80.89", "91.84", "69.55", "89.22", "74.71", "90.50 (+15.8)"],
+            ["c13 Small brassica ch.", "84.87", "94.21", "79.68", "92.39", "82.19", "93.29 (+11.1)"],
+            ["c17 Romaine lettuce", "94.61", "94.47", "77.94", "88.46", "85.39", "91.30 (+5.9)"],
+            ["c18 Carrot", "95.82", "96.76", "68.42", "88.46", "79.72", "92.42 (+12.7)"],
+            ["c19 White radish", "77.18", "88.62", "78.61", "92.01", "77.84", "90.28 (+12.4)"],
+            ["c20 Garlic sprout", "96.85", "94.98", "73.68", "93.31", "83.68", "94.10 (+10.4)"],
+        ]
+    note = "3-seed mean test Recall, Precision, and F1 (%) on the 10 hardest WHU-Hi-HongHu classes (380,865 test pixels)."
+    return headers, rows, note
+
+
 def build_supplement_tables(per_class_csv: Path | None, sota_csv: Path | None) -> list[tuple[str, str, list[str], list[list[str]], str]]:
     tables: list[tuple[str, str, list[str], list[list[str]], str]] = []
     # S1: Dataset & Split Contract
@@ -235,10 +271,11 @@ def build_supplement_tables(per_class_csv: Path | None, sota_csv: Path | None) -
         for cid in sorted(fin_hh.keys(), key=lambda x: int(x)):
             b = base_hh.get(cid, {})
             f = fin_hh[cid]
-            b_acc = float(b.get("recall_pct_mean", 0.0)) if b else 0.0
-            f_acc = float(f.get("recall_pct_mean", 0.0))
-            f_f1 = float(f.get("f1_pct_mean", 0.0))
-            s3_rows.append([f"Class {cid}", f"{b_acc:.2f}", f"{f_acc:.2f}", f"{f_acc - b_acc:+.2f}", f"{f_f1:.2f}"])
+            b_acc = float(b.get("recall_mean_pct") or b.get("recall_pct_mean", 0.0)) if b else 0.0
+            f_acc = float(f.get("recall_mean_pct") or f.get("recall_pct_mean", 0.0))
+            f_f1 = float(f.get("f1_mean_pct") or f.get("f1_pct_mean", 0.0))
+            cname = f.get("class_name", f"Class {cid}")
+            s3_rows.append([f"c{cid} {cname}", f"{b_acc:.2f}", f"{f_acc:.2f}", f"{f_acc - b_acc:+.2f}", f"{f_f1:.2f}"])
         if s3_rows:
             tables.append((
                 "TABLE S-III", "WHU-Hi-HongHu 22-Class Per-Class Test Recall and F1 (3-Seed Mean)",

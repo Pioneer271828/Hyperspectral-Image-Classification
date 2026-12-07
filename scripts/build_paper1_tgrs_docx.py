@@ -45,6 +45,7 @@ from paper1_tgrs_tables import (  # noqa: E402
     build_table4_tail_anneal,
     build_table5_deployment,
     build_table6_structural_ablations,
+    build_table7_honghu_hard_classes,
 )
 
 
@@ -79,7 +80,8 @@ def _fig_path(figures_dir: Path, fallback_dir: Path, name: str) -> Path | None:
 
 def build_main_docx(out_path: Path, figures_dir: Path, fallback_dir: Path,
                     test_csv: Path | None, sota_csv: Path | None,
-                    spatial_csv: Path | None, tail_json: Path | None) -> dict[str, int]:
+                    spatial_csv: Path | None, tail_json: Path | None,
+                    per_class_csv: Path | None = None) -> dict[str, int]:
     doc = Document()
     configure_document(doc, "IEEE TRANSACTIONS ON GEOSCIENCE AND REMOTE SENSING — MANUSCRIPT")
     add_title_block(doc, TITLE, AUTHORS, AFFILIATION, ABSTRACT, KEYWORDS)
@@ -172,6 +174,10 @@ def build_main_docx(out_path: Path, figures_dir: Path, fallback_dir: Path,
                     "RTX 4090 end-to-end latency breakdown (NVML telemetry & frozen-graph replay) "
                     "and Accuracy vs. Full-Scene Latency Pareto frontier against six external SOTA baselines.", 6.90,
                 )
+            elif sub_title == "E. Per-Class Error Mechanism and Minority-Class Recovery":
+                h7, r7, n7 = build_table7_honghu_hard_classes(per_class_csv)
+                _wide_table("TABLE VII", "WHU-Hi-HongHu Ten Hardest Minority & Narrow-Strip Classes (Baseline vs. Final Locked)",
+                            h7, r7, [1.85, 0.78, 0.78, 0.80, 0.80, 0.78, 1.36], n7)
 
     add_section_heading(doc, "REFERENCES")
     add_references(doc, REFERENCES)
@@ -220,6 +226,7 @@ def main() -> None:
     main_stats = build_main_docx(
         args.out_main, args.figures_dir, args.fallback_figures_dir,
         args.test_csv, args.sota_csv, args.spatial_csv, args.tail_json,
+        args.per_class_csv,
     )
     supp_stats = build_supplement_docx(args.out_supp, args.per_class_csv, args.sota_csv)
     summary = {"main": main_stats, "supplement": supp_stats,

@@ -188,18 +188,24 @@ def _cell_margins(cell, tb: int = 35, lr: int = 55) -> None:
     cell._tc.get_or_add_tcPr().append(mar)
 
 
-def add_omml_equation(doc: Document, omml_inner: str, eq_num: str, width_in: float = 3.40) -> None:
+def add_omml_equation(doc: Document, omml_inner: str, eq_num: str, width_in: float = 3.42) -> None:
     tbl = doc.add_table(rows=1, cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl.autofit = False
-    tbl._tbl.tblPr.append(parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>'))
+    tbl_pr = tbl._tbl.tblPr
+    tbl_pr.append(parse_xml(f'<w:tblW {nsdecls("w")} w:w="{int(round(width_in * 1440))}" w:type="dxa"/>'))
+    tbl_pr.append(parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>'))
     c0, c1 = tbl.rows[0].cells
-    c0.width = Inches(width_in - 0.38)
-    c1.width = Inches(0.38)
-    for c in (c0, c1):
+    w0, w1 = width_in - 0.36, 0.36
+    c0.width = Inches(w0)
+    c1.width = Inches(w1)
+    for c, w in ((c0, w0), (c1, w1)):
         _set_cell_borders(c)
-        _cell_margins(c, tb=20, lr=20)
+        _cell_margins(c, tb=18, lr=14)
         c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        c._tc.get_or_add_tcPr().append(
+            parse_xml(f'<w:tcW {nsdecls("w")} w:w="{int(round(w * 1440))}" w:type="dxa"/>')
+        )
     p0 = c0.paragraphs[0]
     p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p0.paragraph_format.space_before = Pt(1)

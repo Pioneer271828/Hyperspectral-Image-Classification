@@ -227,6 +227,30 @@ SECTIONS: dict[str, list[tuple[str | None, list[str]]]] = {
             "Additional fixed-mask retraining and edge-disjoint structural ablations are detailed "
             "in Table VI and the Supplementary Material.",
         ]),
+        ("E. Per-Class Error Mechanism and Minority-Class Recovery", [
+            "To understand where region-residual decomposition and tail cosine annealing deliver "
+            "their largest gains, Table VII examines the ten hardest narrow-strip and minority "
+            "agricultural classes on WHU-Hi-HongHu (380,865 test pixels). Under the original "
+            "3-head dual-branch baseline, superpixel over-smoothing and auxiliary-head gradient "
+            "conflict severely depress precision on narrow inter-cropped strips: Cotton firewood "
+            "(c5) drops to 57.84% precision (71.67% F1), Pakchoi (c8) to 63.58% precision (75.97% "
+            "F1), Carrot (c18) to 68.42% precision (79.72% F1), and Brassica parachinensis (c11) "
+            "to 69.55% precision (74.71% F1). Meanwhile, spectrally confusable leafy vegetables "
+            "suffer low recall: White radish (c19, 77.18%) and Chinese cabbage (c7, 78.74%).",
+            "Our final locked Region-Residual model (step 2253 cosine) reverses both failure "
+            "modes simultaneously. Precision rises by +19.12 pp on Cotton firewood (to 76.96%), "
+            "+20.04 pp on Carrot (to 88.46%), +19.63 pp on Garlic sprout (c20, to 93.31%), and "
+            "+17.58 pp on Pakchoi (to 81.16%), while recall jumps by +14.63 pp on Chinese "
+            "cabbage (to 93.37%), +11.44 pp on White radish (to 88.62%), and +10.95 pp on "
+            "Brassica parachinensis (to 91.84%). Overall F1 improves by +10.2 to +15.8 pp across "
+            "eight distinct crop classes. On Pavia University, Bricks (c8) recall increases from "
+            "96.75% to 98.80% (+2.05 pp) and Gravel (c3) F1 rises from 95.94% to 97.95% (+2.01 pp); "
+            "on Xuzhou, Bareland-1 (c1) recall rises from 96.67% to 98.19% (+1.52 pp) and Trees "
+            "(c6) F1 improves from 94.97% to 96.39% (+1.42 pp). Crucially, these gains are achieved "
+            "with a single unified backbone rather than three sensor-specific models, and explain "
+            "why our model outperforms full-scene MambaHSI by +11.36 pp AA and full-scene WFCG by "
+            "+3.27 pp AA on WHU-Hi-HongHu.",
+        ]),
     ],
     "VI. DISCUSSION AND LIMITATIONS": [
         (None, [
@@ -234,8 +258,20 @@ SECTIONS: dict[str, list[tuple[str | None, list[str]]]] = {
             "patch-based Transformers maximize random-split accuracy through dense overlapping "
             "windows, but sacrifice cross-sensor unification and real-time full-scene throughput. "
             "In contrast, explicit region-residual decomposition enables a single shared backbone "
-            "to match or surpass full-scene SOTA baselines while operating 10x-50x faster than "
-            "patch Transformers and delivering verified INT8 Tensor Core execution.",
+            "to match or surpass full-scene SOTA baselines while operating 16.6x-51.0x faster than "
+            "patch Transformers (70.07 ms mean full-scene latency vs. 1,163.6-3,571.7 ms) and "
+            "delivering verified INT8 Tensor Core execution.",
+            "Equally important is the interplay between optimization schedules and deployment "
+            "engineering. Extending constant-LR multi-sensor training from 1503 to 2103 steps "
+            "unlocks substantial macro-OA gains, yet leaves narrow-class decision boundaries "
+            "vulnerable to single-step oscillation (exemplified by seed-64 HongHu Romaine lettuce "
+            "at step 2103). A 150-step tail cosine schedule resolves this oscillation completely "
+            "at negligible compute cost (+7% updates), reducing seed-to-seed variance across all "
+            "three scenes. On the systems side, our paired RTX 4090 profiling demonstrates that "
+            "host-side graph rebuilding (151-160 ms) and synchronous nvidia-smi polling (>50% of "
+            "full transaction time) easily erase neural network compression gains unless addressed "
+            "jointly via frozen-graph replay, in-process NVML telemetry, and 16-channel Tensor "
+            "Core alignment.",
             "Three limitations merit future investigation. First, absolute accuracy under extreme "
             "spatial-disjoint splits remains modest across all full-scene graph models (36.9%-50.0% "
             "test OA) due to unseen spatial-spectral shift between disjoint blocks, motivating "
